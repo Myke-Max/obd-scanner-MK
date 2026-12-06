@@ -18,7 +18,7 @@ public final class EcuScanner {
         return "дополнительный блок";
     }
 
-    public static String scan(ObdConnection obd, String vin) throws IOException {
+    public static String scan(ObdConnection obd, String carVin) throws IOException {
         if (!obd.can) {
             return "Сканирование блоков пока работает только на машинах с шиной CAN. Эта машина использует старый протокол.";
         }
@@ -111,7 +111,7 @@ public final class EcuScanner {
                 sb.append("Общий пробег в блоках совпадает.\n\n");
             }
         }
-        if (ToyotaScanner.isToyota(vin)) {
+        if (ToyotaScanner.isToyota(carVin)) {
             sb.append(ToyotaScanner.scan(obd));
         } else {
             sb.append(readVagInstrumentCluster(obd));
