@@ -189,6 +189,17 @@ public final class ToyotaScanner {
                     sb.append(String.format(Locale.ROOT, "Блок %02X: данных отдал — %d%n", tt, ok));
                 }
             }
+            // Журнал 06.12 (Auris 2008 1.4D): по K-line ответили только 10, 1F, 58 — приборки среди них нет.
+            // У части Toyota кузовные блоки на шине CAN (контакты 6/14), даже когда двигатель на K-line.
+            obd.logTraffic = true;
+            obd.send("ATSP6", 1500);
+            String t = obd.send("0100", 8000).toUpperCase(Locale.ROOT);
+            if (t.contains("CAN ERROR") || t.contains("UNABLE") || t.contains("BUS")) {
+                sb.append("\nШины CAN на разъёме нет — блоки только на K-line.\n");
+            } else {
+                sb.append("\nНа разъёме есть шина CAN — опрашиваю и её:\n");
+                sb.append(scan(obd));
+            }
         } catch (IOException e) {
             AppLog.logError("опрос K-line", e);
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
