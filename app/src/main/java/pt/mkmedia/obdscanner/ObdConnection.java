@@ -37,8 +37,7 @@ public class ObdConnection {
         AppLog.log("Подключение к " + device.getName() + " " + device.getAddress());
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         if (adapter != null) adapter.cancelDiscovery();
-        socket = device.createRfcommSocketToServiceRecord(SPP);
-        socket.connect();
+        socket = openSocket(device);
         AppLog.log("Bluetooth-соединение установлено");
         in = socket.getInputStream();
         out = socket.getOutputStream();
@@ -58,6 +57,40 @@ public class ObdConnection {
             can = ObdParser.isCanProtocol(send("ATDPN", 1500));
         }
         AppLog.log("Машина отвечает: " + carResponding + ", CAN: " + can);
+    }
+
+    /**
+     * Bluetooth-соединение тремя способами по очереди: обычный, без шифрования, напрямую канал 1.
+     * На части телефонов и адаптеров (журнал 06.12: OBDLink MX+, «read failed, socket might closed»)
+     * первый способ отклоняется, а следующий проходит. Каждая неудача — в журнал.
+     */
+    private BluetoothSocket openSocket(BluetoothDevice device) throws IOException {
+        IOException last = null;
+        for (int way = 1; way <= 3; way++) {
+            BluetoothSocket s = null;
+            try {
+                if (way == 1) s = device.createRfcommSocketToServiceRecord(SPP);
+                else if (way == 2) s = device.createInsecureRfcommSocketToServiceRecord(SPP);
+                else s = (BluetoothSocket) device.getClass()
+                            .getMethod("createRfcommSocket", int.class).invoke(device, 1);
+                s.connect();
+                if (way > 1) AppLog.log("Bluetooth: подключился способом " + way);
+                return s;
+            } catch (IOException e) {
+                last = e;
+                AppLog.log("Bluetooth: способ " + way + " не прошёл: " + e.getMessage());
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                last = new IOException(e.toString(), e);
+                AppLog.log("Bluetooth: способ " + way + " недоступен: " + e);
+            }
+            if (s != null) {
+                try {
+                    s.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        throw last;
     }
 
     public synchronized String send(String cmd, int timeoutMs) throws IOException {
