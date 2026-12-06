@@ -20,7 +20,8 @@ public final class EcuScanner {
 
     public static String scan(ObdConnection obd, String carVin) throws IOException {
         if (!obd.can) {
-            return "Сканирование блоков пока работает только на машинах с шиной CAN. Эта машина использует старый протокол.";
+            // Старая шина K-line (Toyota для Европы до ~2009 и др.): опрос блоков по K-line
+            return ToyotaScanner.scanKline(obd);
         }
         StringBuilder sb = new StringBuilder("БЛОКИ, ОТВЕЧАЮЩИЕ ПО СТАНДАРТУ OBD\n\n");
         List<Double> odometers = new ArrayList<>();

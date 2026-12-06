@@ -73,25 +73,8 @@ public final class ToyotaScanner {
             for (String id : responders) {
                 int req = Integer.parseInt(id, 16);
                 select(obd, req);
-                int ok = 0;
-                for (int lid = 0x01; lid <= 0xFF; lid++) {
-                    List<Integer> r = EcuScanner.udsRequest(obd, String.format(Locale.ROOT, "21%02X", lid), 1000);
-                    if (r == null) continue;
-                    // «Такого чтения нет вообще» на первом же запросе — блок этот способ не поддерживает
-                    if (lid == 0x01 && r.size() >= 3 && r.get(0) == 0x7F && r.get(2) == 0x11) break;
-                    if (r.size() < 3 || r.get(0) != 0x61 || r.get(1) != lid) continue;
-                    ok++;
-                    answers++;
-                    AppLog.log(String.format(Locale.ROOT, "Toyota %s 21 %02X → %s", id, lid, hexList(r)));
-                    // кандидаты: каждые 3 байта подряд как число в км
-                    for (int i = 2; i + 2 < r.size(); i++) {
-                        long v = ((long) r.get(i) << 16) | (r.get(i + 1) << 8) | r.get(i + 2);
-                        if (v >= MIN_KM && v <= MAX_KM) {
-                            found.computeIfAbsent(v, k -> new ArrayList<>())
-                                    .add(String.format(Locale.ROOT, "%s 21 %02X, байт %d", id, lid, i - 1));
-                        }
-                    }
-                }
+                int ok = scanLids(obd, id, found, 1000);
+                answers += ok;
                 sb.append("Блок ").append(id).append(": данных отдал — ").append(ok).append("\n");
             }
         } catch (IOException e) {
@@ -110,7 +93,37 @@ public final class ToyotaScanner {
         }
         AppLog.log("Toyota: опрос закончен, ответов с данными " + answers);
 
-        // 3. Одно и то же число в разных блоках — самый вероятный пробег
+        sb.append(summary(found));
+        return sb.toString();
+    }
+
+    /** Чтение «21 01…21 FF» у выбранного блока; ответы — в журнал, числа-кандидаты — в found. */
+    private static int scanLids(ObdConnection obd, String id, Map<Long, List<String>> found, int timeout)
+            throws IOException {
+        int ok = 0;
+        for (int lid = 0x01; lid <= 0xFF; lid++) {
+            List<Integer> r = EcuScanner.udsRequest(obd, String.format(Locale.ROOT, "21%02X", lid), timeout);
+            if (r == null) continue;
+            // «Такого чтения нет вообще» на первом же запросе — блок этот способ не поддерживает
+            if (lid == 0x01 && r.size() >= 3 && r.get(0) == 0x7F && r.get(2) == 0x11) break;
+            if (r.size() < 3 || r.get(0) != 0x61 || r.get(1) != lid) continue;
+            ok++;
+            AppLog.log(String.format(Locale.ROOT, "Toyota %s 21 %02X → %s", id, lid, hexList(r)));
+            // кандидаты: каждые 3 байта подряд как число в км
+            for (int i = 2; i + 2 < r.size(); i++) {
+                long v = ((long) r.get(i) << 16) | (r.get(i + 1) << 8) | r.get(i + 2);
+                if (v >= MIN_KM && v <= MAX_KM) {
+                    found.computeIfAbsent(v, k -> new ArrayList<>())
+                            .add(String.format(Locale.ROOT, "%s 21 %02X, байт %d", id, lid, i - 1));
+                }
+            }
+        }
+        return ok;
+    }
+
+    /** Итог: одно и то же число в разных блоках — самый вероятный пробег. */
+    private static String summary(Map<Long, List<String>> found) {
+        StringBuilder sb = new StringBuilder();
         sb.append("\n");
         List<String> strong = new ArrayList<>();
         for (Map.Entry<Long, List<String>> e : found.entrySet()) {
@@ -125,9 +138,88 @@ public final class ToyotaScanner {
         } else {
             sb.append("Одинакового пробега в разных блоках не нашёл.\n");
         }
-        sb.append("\nЧтобы я добавил точное чтение пробега для этой машины, нажмите «Отправить журнал» — ")
-                .append("в нём все ответы блоков.\n\n");
+        sb.append("\nВсе ответы блоков записаны в журнал (он сам уходит на компьютер; если нет — «Отправить журнал»).\n\n");
         return sb.toString();
+    }
+
+    // ===================== K-line (ISO 9141 / ISO 14230) =====================
+    // У Toyota для Европы до ~2009 года диагностика идёт по K-line (Auris 2008 1.4D: «ISO 9141-2»).
+    // Адресов блоков в открытых источниках нет, поэтому опрос: быстрое подключение (ISO 14230, ATFI)
+    // к каждому адресу 01–FE, кто ответил — у того чтение «21 01…21 FF». Только чтение.
+
+    public static String scanKline(ObdConnection obd) {
+        StringBuilder sb = new StringBuilder("ПОИСК ПРОБЕГА В БЛОКАХ (шина K-line, только чтение)\n\n");
+        List<Integer> responders = new ArrayList<>();
+        Map<Long, List<String>> found = new LinkedHashMap<>();
+        int answers = 0;
+        boolean prevLog = obd.logTraffic;
+        String proto = "";
+        AppLog.log("K-line: начинаю опрос блоков (только чтение)");
+        try {
+            proto = obd.send("ATDPN", 1500).replace(">", "").replaceAll("\\s", "").replace("A", "");
+            AppLog.log("K-line: протокол до опроса " + proto);
+            obd.logTraffic = false;
+            obd.send("ATH0", 1500);
+            obd.send("ATSP5", 1500);   // ISO 14230, быстрое подключение
+            obd.send("ATST 19", 1000); // ~100 мс ожидания ответа
+            for (int tt = 0x01; tt <= 0xFE; tt++) {
+                if (tt == 0xF1) continue; // это адрес самого адаптера
+                if (klineSelect(obd, tt)) {
+                    responders.add(tt);
+                    AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X отвечает", tt));
+                }
+                if ((tt & 0x0F) == 0x0F) {
+                    AppLog.log(String.format(Locale.ROOT, "K-line: проверены адреса до %02X", tt));
+                }
+            }
+            if (responders.isEmpty()) {
+                sb.append("Ни один блок не ответил на быстрое подключение. Все попытки записаны в журнал.\n\n");
+            } else {
+                List<String> ids = new ArrayList<>();
+                for (int tt : responders) ids.add(String.format(Locale.ROOT, "%02X", tt));
+                sb.append("Отвечают блоки: ").append(String.join(", ", ids)).append("\n\n");
+                for (int tt : responders) {
+                    if (!klineSelect(obd, tt)) {
+                        AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X второй раз не ответил", tt));
+                        continue;
+                    }
+                    String id = String.format(Locale.ROOT, "K%02X", tt);
+                    int ok = scanLids(obd, id, found, 1500);
+                    answers += ok;
+                    sb.append(String.format(Locale.ROOT, "Блок %02X: данных отдал — %d%n", tt, ok));
+                }
+            }
+        } catch (IOException e) {
+            AppLog.logError("опрос K-line", e);
+            sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
+        } finally {
+            obd.logTraffic = prevLog;
+            try {
+                obd.send("ATST 32", 1000);
+                obd.send("ATSH 68 6A F1", 1500);
+                obd.send("ATWM 68 6A F1 01 00", 1500);
+                obd.send("ATSP" + (proto.isEmpty() ? "0" : proto), 1500);
+                obd.send("0100", 12000); // заново подключиться к машине обычным способом
+            } catch (IOException e) {
+                AppLog.log("K-line: не удалось вернуть адаптер в обычный режим: " + e.getMessage());
+            }
+        }
+        AppLog.log("K-line: опрос закончен, ответов с данными " + answers);
+        sb.append(summary(found));
+        return sb.toString();
+    }
+
+    /** Быстрое подключение к блоку tt по K-line. true — блок ответил. */
+    private static boolean klineSelect(ObdConnection obd, int tt) throws IOException {
+        String h = String.format(Locale.ROOT, "81 %02X F1", tt);
+        obd.send("ATSH " + h, 1000);
+        obd.send("ATWM " + h + " 3E", 1000); // поддержание связи — тому же блоку
+        String r = obd.send("ATFI", 4000).toUpperCase(Locale.ROOT);
+        boolean ok = r.contains("OK") && !r.contains("ERROR");
+        if (!ok && !r.contains("ERROR") && !r.trim().isEmpty()) {
+            AppLog.log(String.format(Locale.ROOT, "K-line: %02X на подключение ответил «%s»", tt, r.trim()));
+        }
+        return ok;
     }
 
     private static void select(ObdConnection obd, int req) throws IOException {
