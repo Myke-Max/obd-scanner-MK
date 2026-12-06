@@ -630,12 +630,18 @@ public class MainActivity extends Activity {
     // ---------- сканирование блоков ----------
 
     private void scanEcus() {
-        show("Сканирую блоки управления… Это может занять до минуты (на Toyota — до 5 минут, на старой шине K-line — до 10 минут). Двигатель лучше не заводить, зажигание включить.");
+        show("Сканирую блоки управления… Это может занять до минуты (на Toyota — до 5 минут, на старой шине K-line — до 25 минут, ход виден на экране). Двигатель лучше не заводить, зажигание включить.");
         runTask(() -> {
             if (lastVin.isEmpty()) {
                 lastVin = ObdParser.parseVin(obd.send("0902", 6000));
             }
-            String r = EcuScanner.scan(obd, lastVin);
+            Progress.listener = t -> show("Сканирую блоки управления. Двигатель не заводить, зажигание не выключать.\n\n" + t);
+            String r;
+            try {
+                r = EcuScanner.scan(obd, lastVin);
+            } finally {
+                Progress.listener = null;
+            }
             lastScanText = r;
             r = kmCorrectionText() + r;
             AppLog.log("Скан блоков завершён");

@@ -53,6 +53,7 @@ public final class ToyotaScanner {
             for (int hi = 0x70; hi <= 0x7E; hi++) {
                 for (int lo = 0; lo <= 7; lo++) {
                     int req = (hi << 4) | lo;
+                    Progress.set("Ищу блоки на шине CAN", (hi - 0x70) * 8 + lo, 120);
                     select(obd, req);
                     List<Integer> r = EcuScanner.udsRequest(obd, "2101", 1000);
                     if (r != null) {
@@ -102,6 +103,7 @@ public final class ToyotaScanner {
             throws IOException {
         int ok = 0;
         for (int lid = 0x01; lid <= 0xFF; lid++) {
+            Progress.set("Читаю данные блока " + id, lid, 255);
             List<Integer> r = EcuScanner.udsRequest(obd, String.format(Locale.ROOT, "21%02X", lid), timeout);
             if (r == null) continue;
             // «Такого чтения нет вообще» на первом же запросе — блок этот способ не поддерживает
@@ -164,6 +166,7 @@ public final class ToyotaScanner {
             obd.send("ATST 19", 1000); // ~100 мс ожидания ответа
             for (int tt = 0x01; tt <= 0xFE; tt++) {
                 if (tt == 0xF1) continue; // это адрес самого адаптера
+                Progress.set("Ищу блоки на шине K-line", tt, 254);
                 if (klineSelect(obd, tt)) {
                     responders.add(tt);
                     AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X отвечает", tt));
@@ -196,6 +199,7 @@ public final class ToyotaScanner {
             String t = obd.send("0100", 8000).toUpperCase(Locale.ROOT);
             if (t.contains("CAN ERROR") || t.contains("UNABLE") || t.contains("BUS")) {
                 sb.append("\nШины CAN на разъёме нет — блоки только на K-line.\n");
+                answers += slowScan(obd, responders, found, sb);
             } else {
                 sb.append("\nНа разъёме есть шина CAN — опрашиваю и её:\n");
                 sb.append(scan(obd));
@@ -229,6 +233,56 @@ public final class ToyotaScanner {
         boolean ok = r.contains("OK") && !r.contains("ERROR");
         if (!ok && !r.contains("ERROR") && !r.trim().isEmpty()) {
             AppLog.log(String.format(Locale.ROOT, "K-line: %02X на подключение ответил «%s»", tt, r.trim()));
+        }
+        return ok;
+    }
+
+    /**
+     * Медленное подключение (5 бод, ISO 14230) ко всем адресам, которые не ответили на быстрое:
+     * часть блоков отвечает только так. Долго — около 3 секунд на адрес.
+     */
+    private static int slowScan(ObdConnection obd, List<Integer> skip, Map<Long, List<String>> found,
+                                StringBuilder sb) throws IOException {
+        AppLog.log("K-line: медленное подключение к остальным адресам");
+        obd.logTraffic = false;
+        obd.send("ATSP4", 1500);
+        obd.send("ATST 19", 1000);
+        List<Integer> slow = new ArrayList<>();
+        for (int tt = 0x01; tt <= 0xFE; tt++) {
+            if (tt == 0xF1 || skip.contains(tt)) continue;
+            Progress.set("Ищу блоки на K-line медленным подключением", tt, 254);
+            if (klineSelectSlow(obd, tt)) {
+                slow.add(tt);
+                AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X отвечает на медленное подключение", tt));
+            }
+            if ((tt & 0x0F) == 0x0F) {
+                AppLog.log(String.format(Locale.ROOT, "K-line (медленно): проверены адреса до %02X", tt));
+            }
+        }
+        if (slow.isEmpty()) {
+            sb.append("На медленное подключение новых блоков нет.\n");
+            return 0;
+        }
+        int answers = 0;
+        for (int tt : slow) {
+            if (!klineSelectSlow(obd, tt)) continue;
+            String id = String.format(Locale.ROOT, "S%02X", tt);
+            int ok = scanLids(obd, id, found, 1500);
+            answers += ok;
+            sb.append(String.format(Locale.ROOT, "Блок %02X (медленное подключение): данных отдал — %d%n", tt, ok));
+        }
+        return answers;
+    }
+
+    private static boolean klineSelectSlow(ObdConnection obd, int tt) throws IOException {
+        String h = String.format(Locale.ROOT, "81 %02X F1", tt);
+        obd.send(String.format(Locale.ROOT, "ATIIA %02X", tt), 1000);
+        obd.send("ATSH " + h, 1000);
+        obd.send("ATWM " + h + " 3E", 1000);
+        String r = obd.send("ATSI", 8000).toUpperCase(Locale.ROOT);
+        boolean ok = r.contains("OK") && !r.contains("ERROR");
+        if (!ok && !r.contains("ERROR") && !r.trim().isEmpty()) {
+            AppLog.log(String.format(Locale.ROOT, "K-line: %02X на медленное подключение ответил «%s»", tt, r.trim()));
         }
         return ok;
     }
