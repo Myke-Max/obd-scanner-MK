@@ -55,13 +55,28 @@ public final class AppLog {
         }
     }
 
-    public static synchronized void log(String msg) {
+    /** Строка в журнал на телефоне и (если включено) на компьютер в реальном времени. */
+    public static void log(String msg) {
+        String line = stamp() + " " + msg;
+        writeLine(line);
+        LiveRelay.add(line);
+    }
+
+    /** Только в журнал на телефоне (для сообщений самой отправки на компьютер). */
+    public static void logLocal(String msg) {
+        writeLine(stamp() + " " + msg);
+    }
+
+    private static String stamp() {
+        return new SimpleDateFormat("dd.MM HH:mm:ss.SSS", Locale.ROOT).format(new Date());
+    }
+
+    private static synchronized void writeLine(String line) {
         if (logFile == null) return;
         try {
-            String ts = new SimpleDateFormat("dd.MM HH:mm:ss.SSS", Locale.ROOT).format(new Date());
             OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(logFile, true), UTF8);
             try {
-                w.write(ts + " " + msg + "\n");
+                w.write(line + "\n");
             } finally {
                 w.close();
             }

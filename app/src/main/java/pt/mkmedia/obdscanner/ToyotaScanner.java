@@ -61,6 +61,7 @@ public final class ToyotaScanner {
                         AppLog.log("Toyota: блок " + id + " отвечает, 21 01 → " + hexList(r));
                     }
                 }
+                AppLog.log(String.format(Locale.ROOT, "Toyota: проверены адреса до %X7", hi));
             }
             if (responders.isEmpty()) {
                 sb.append("Ни один блок не ответил на чтение. Журнал сохранён — отправьте его кнопкой «Отправить журнал».\n\n");
