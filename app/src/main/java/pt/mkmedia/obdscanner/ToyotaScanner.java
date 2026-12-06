@@ -101,22 +101,37 @@ public final class ToyotaScanner {
     /** Чтение «21 01…21 FF» у выбранного блока; ответы — в журнал, числа-кандидаты — в found. */
     private static int scanLids(ObdConnection obd, String id, Map<Long, List<String>> found, int timeout)
             throws IOException {
+        return scanService(obd, id, found, timeout, 0x21, 0x01, 0xFF, 1);
+    }
+
+    /**
+     * Чтение службой sid (только чтение: 21, 22, 1A) номеров from…to шириной width байт.
+     * Положительные ответы — в журнал, числа-кандидаты (3 байта подряд) — в found.
+     */
+    private static int scanService(ObdConnection obd, String id, Map<Long, List<String>> found, int timeout,
+                                   int sid, int from, int to, int width) throws IOException {
         int ok = 0;
-        for (int lid = 0x01; lid <= 0xFF; lid++) {
-            Progress.set("Читаю данные блока " + id, lid, 255);
-            List<Integer> r = EcuScanner.udsRequest(obd, String.format(Locale.ROOT, "21%02X", lid), timeout);
+        String fmt = width == 1 ? "%02X%02X" : "%02X%04X";
+        for (int n = from; n <= to; n++) {
+            Progress.set(String.format(Locale.ROOT, "Читаю блок %s, чтение %02X", id, sid), n - from + 1, to - from + 1);
+            List<Integer> r = EcuScanner.udsRequest(obd, String.format(Locale.ROOT, fmt, sid, n), timeout);
+            if (n == from) {
+                AppLog.log(String.format(Locale.ROOT, "Toyota %s: первый ответ на службу %02X — %s",
+                        id, sid, r == null ? "нет ответа" : hexList(r)));
+            }
             if (r == null) continue;
-            // «Такого чтения нет вообще» на первом же запросе — блок этот способ не поддерживает
-            if (lid == 0x01 && r.size() >= 3 && r.get(0) == 0x7F && r.get(2) == 0x11) break;
-            if (r.size() < 3 || r.get(0) != 0x61 || r.get(1) != lid) continue;
+            // «Такой службы нет вообще» на первом же запросе — дальше не спрашиваем
+            if (n == from && r.size() >= 3 && r.get(0) == 0x7F && r.get(2) == 0x11) break;
+            if (r.get(0) != sid + 0x40 || r.size() < 1 + width) continue;
+            int got = width == 1 ? r.get(1) : (r.get(1) << 8) | r.get(2);
+            if (got != n) continue;
             ok++;
-            AppLog.log(String.format(Locale.ROOT, "Toyota %s 21 %02X → %s", id, lid, hexList(r)));
-            // кандидаты: каждые 3 байта подряд как число в км
-            for (int i = 2; i + 2 < r.size(); i++) {
+            String where = String.format(Locale.ROOT, width == 1 ? "%s %02X %02X" : "%s %02X %04X", id, sid, n);
+            AppLog.log("Toyota " + where + " → " + hexList(r));
+            for (int i = 1 + width; i + 2 < r.size(); i++) {
                 long v = ((long) r.get(i) << 16) | (r.get(i + 1) << 8) | r.get(i + 2);
                 if (v >= MIN_KM && v <= MAX_KM) {
-                    found.computeIfAbsent(v, k -> new ArrayList<>())
-                            .add(String.format(Locale.ROOT, "%s 21 %02X, байт %d", id, lid, i - 1));
+                    found.computeIfAbsent(v, k -> new ArrayList<>()).add(where + ", байт " + (i - width));
                 }
             }
         }
@@ -188,23 +203,15 @@ public final class ToyotaScanner {
                     }
                     String id = String.format(Locale.ROOT, "K%02X", tt);
                     int ok = scanLids(obd, id, found, 1500);
+                    // Журнал 06.12: в «21 xx» пробега нет. Владелец форума Toyota: отдельный счётчик км есть
+                    // в блоке двигателя (виден в Techstream) — читаем и другими службами чтения.
+                    ok += scanService(obd, id, found, 1500, 0x1A, 0x80, 0xFF, 1);
+                    ok += scanService(obd, id, found, 1500, 0x22, 0x0000, 0x01FF, 2);
+                    ok += scanService(obd, id, found, 1500, 0x22, 0xF100, 0xF1FF, 2);
                     answers += ok;
                     sb.append(String.format(Locale.ROOT, "Блок %02X: данных отдал — %d%n", tt, ok));
                 }
             }
-            // Журнал 06.12 (Auris 2008 1.4D): по K-line ответили только 10, 1F, 58 — приборки среди них нет.
-            // У части Toyota кузовные блоки на шине CAN (контакты 6/14), даже когда двигатель на K-line.
-            obd.logTraffic = true;
-            obd.send("ATSP6", 1500);
-            String t = obd.send("0100", 8000).toUpperCase(Locale.ROOT);
-            if (t.contains("CAN ERROR") || t.contains("UNABLE") || t.contains("BUS")) {
-                sb.append("\nШины CAN на разъёме нет — блоки только на K-line.\n");
-            } else {
-                sb.append("\nНа разъёме есть шина CAN — опрашиваю и её:\n");
-                sb.append(scan(obd));
-            }
-            // Журнал 06.12 15:27: на CAN «NO DATA», никто не ответил — приборку ищем медленным подключением K-line
-            answers += slowScan(obd, responders, found, sb);
         } catch (IOException e) {
             AppLog.logError("опрос K-line", e);
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
@@ -234,56 +241,6 @@ public final class ToyotaScanner {
         boolean ok = r.contains("OK") && !r.contains("ERROR");
         if (!ok && !r.contains("ERROR") && !r.trim().isEmpty()) {
             AppLog.log(String.format(Locale.ROOT, "K-line: %02X на подключение ответил «%s»", tt, r.trim()));
-        }
-        return ok;
-    }
-
-    /**
-     * Медленное подключение (5 бод, ISO 14230) ко всем адресам, которые не ответили на быстрое:
-     * часть блоков отвечает только так. Долго — около 3 секунд на адрес.
-     */
-    private static int slowScan(ObdConnection obd, List<Integer> skip, Map<Long, List<String>> found,
-                                StringBuilder sb) throws IOException {
-        AppLog.log("K-line: медленное подключение к остальным адресам");
-        obd.logTraffic = false;
-        obd.send("ATSP4", 1500);
-        obd.send("ATST 19", 1000);
-        List<Integer> slow = new ArrayList<>();
-        for (int tt = 0x01; tt <= 0xFE; tt++) {
-            if (tt == 0xF1 || skip.contains(tt)) continue;
-            Progress.set("Ищу блоки на K-line медленным подключением", tt, 254);
-            if (klineSelectSlow(obd, tt)) {
-                slow.add(tt);
-                AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X отвечает на медленное подключение", tt));
-            }
-            if ((tt & 0x0F) == 0x0F) {
-                AppLog.log(String.format(Locale.ROOT, "K-line (медленно): проверены адреса до %02X", tt));
-            }
-        }
-        if (slow.isEmpty()) {
-            sb.append("На медленное подключение новых блоков нет.\n");
-            return 0;
-        }
-        int answers = 0;
-        for (int tt : slow) {
-            if (!klineSelectSlow(obd, tt)) continue;
-            String id = String.format(Locale.ROOT, "S%02X", tt);
-            int ok = scanLids(obd, id, found, 1500);
-            answers += ok;
-            sb.append(String.format(Locale.ROOT, "Блок %02X (медленное подключение): данных отдал — %d%n", tt, ok));
-        }
-        return answers;
-    }
-
-    private static boolean klineSelectSlow(ObdConnection obd, int tt) throws IOException {
-        String h = String.format(Locale.ROOT, "81 %02X F1", tt);
-        obd.send(String.format(Locale.ROOT, "ATIIA %02X", tt), 1000);
-        obd.send("ATSH " + h, 1000);
-        obd.send("ATWM " + h + " 3E", 1000);
-        String r = obd.send("ATSI", 8000).toUpperCase(Locale.ROOT);
-        boolean ok = r.contains("OK") && !r.contains("ERROR");
-        if (!ok && !r.contains("ERROR") && !r.trim().isEmpty()) {
-            AppLog.log(String.format(Locale.ROOT, "K-line: %02X на медленное подключение ответил «%s»", tt, r.trim()));
         }
         return ok;
     }
