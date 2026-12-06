@@ -6,318 +6,313 @@ import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.text.InputType;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
-import java.util.HashSet;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * 3.0: новый интерфейс — главный экран с машиной и плитками, отдельные экраны (ошибки, живые данные, приборы,
+ * готовность, стоп-кадр, сведения о машине, блоки и пробег, история, отчёт, настройки), «Гараж» с выбором машины.
+ * Всё общение с адаптером — в одном фоновом потоке (worker), экран меняется только в потоке интерфейса.
+ */
 public class MainActivity extends Activity {
 
     private interface ObdTask {
         void run() throws Exception;
     }
 
-    private TextView status;
-    private TextView output;
-    private Button btnConnect, btnDtc, btnClear, btnLive, btnVin, btnShare, btnHistory, btnLog, btnScan, btnNote, btnTg, btnKm;
-
+    private Ui ui;
     private ObdConnection obd;
+    private boolean connected = false;
     private String deviceName = "";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean liveRunning = false;
 
+    // что уже известно о машине в этом подключении
     private String lastVin = "";
+    private String protocol = "";
+    private String voltage = "";
+    private List<Integer> supportedPids = null;
+
+    // результаты для отчёта
     private String lastDtcText = "";
     private String lastLiveText = "";
+    private String lastScanText = "";
+    private final Set<String> sessionAnomalies = new java.util.concurrent.CopyOnWriteArraySet<>();
+
+    // последнее чтение ошибок
+    private List<String> dtcStored = null, dtcPending = null, dtcPermanent = null;
+    private boolean milOn = false;
+    private ObdParser.Readiness readiness = null;
+    private String dtcExtra = "";
+    private long dtcTime = 0;
+
+    // экраны: стек для кнопки «Назад»; номер экрана — фоновые задачи не трогают чужой экран
+    private final Deque<Runnable> stack = new ArrayDeque<>();
+    private volatile int screen = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AppLog.init(getFilesDir());
         AppLog.installCrashHandler();
-        AppLog.log("=== Запуск приложения. Android " + Build.VERSION.RELEASE + ", " + Build.MODEL + " ===");
-        buildUi();
-        setConnectedUi(false);
-        String start = "Как начать:\n"
-                + "1. Заведите машину (или включите зажигание до упора — чтобы загорелась приборная панель).\n"
-                + "2. В настройках Bluetooth телефона один раз свяжите адаптер (PIN: 1234 или 0000).\n"
-                + "3. Нажмите «Подключиться к адаптеру».";
+        AppLog.log("=== Запуск приложения " + BuildConfig.VERSION_NAME + ". Android " + Build.VERSION.RELEASE + ", " + Build.MODEL + " ===");
+        ui = new Ui(this);
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
         if (AppLog.consumeCrashFlag()) {
-            start = "⚠ В прошлый раз приложение закрылось с ошибкой. Причина записана — нажмите «Отправить журнал» и пришлите мне.\n\n" + start;
+            toast("В прошлый раз приложение закрылось с ошибкой. Причина записана в журнал (Настройки → Отправить журнал).");
         }
-        show(start);
+        go(this::homeScreen);
     }
 
-    // ---------- цвета ----------
-    // Палитра: тёмный фон #121212, карточки #1E1E2E, акценты по группам
-    private static final int BG          = 0xFF121218;
-    private static final int CARD_BG     = 0xFF1E1E2E;
-    private static final int TEXT_PRI    = 0xFFECEFF4;
-    private static final int TEXT_SEC    = 0xFF8A8FA8;
-    private static final int ACCENT_BLUE = 0xFF4A9EFF;  // подключение
-    private static final int ACCENT_RED  = 0xFFFF5B5B;  // ошибки
-    private static final int ACCENT_GRN  = 0xFF44D9A0;  // живые данные / VIN
-    private static final int ACCENT_PUR  = 0xFFAA82FF;  // блоки / история
-    private static final int ACCENT_ORG  = 0xFFFF9C3E;  // заметки / TG
-    private static final int ACCENT_GREY = 0xFF6B7280;  // отправить
+    // ============================== навигация ==============================
 
-    // ---------- интерфейс ----------
-
-    private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density);
+    private void go(Runnable s) {
+        liveRunning = false;
+        screen++;
+        stack.push(s);
+        s.run();
     }
 
-    private GradientDrawable roundRect(int fillColor, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.RECTANGLE);
-        d.setCornerRadius(dp(radius));
-        d.setColor(fillColor);
-        return d;
+    /** Перерисовать текущий экран (после фоновой задачи). */
+    private void refresh() {
+        Runnable top = stack.peek();
+        if (top != null) top.run();
     }
 
-    private GradientDrawable roundRectStroke(int fillColor, int strokeColor, int radius) {
-        GradientDrawable d = roundRect(fillColor, radius);
-        d.setStroke(dp(1), strokeColor);
-        return d;
-    }
-
-    /** Создаёт кнопку в стиле приложения */
-    private Button makeButton(String text, int accentColor, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextColor(TEXT_PRI);
-        b.setTextSize(13.5f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setPadding(dp(8), dp(10), dp(8), dp(10));
-        b.setBackground(roundRectStroke(CARD_BG, accentColor, 14));
-        b.setOnClickListener(l);
-        // Эффект нажатия — немного светлее
-        b.setStateListAnimator(null);
-        b.setElevation(dp(2));
-        return b;
-    }
-
-    /** Кнопка без обводки, заливка акцентом (для главной кнопки подключения) */
-    private Button makePrimaryButton(String text, int bgColor, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextColor(0xFF000000);
-        b.setTextSize(15f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setPadding(dp(8), dp(14), dp(8), dp(14));
-        b.setBackground(roundRect(bgColor, 16));
-        b.setOnClickListener(l);
-        b.setStateListAnimator(null);
-        b.setElevation(dp(4));
-        return b;
-    }
-
-    /** Два равных столбца в строке с зазором */
-    private LinearLayout row(View a, View b) {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = dp(8);
-        LinearLayout.LayoutParams pa = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        pa.rightMargin = gap / 2;
-        LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        pb.leftMargin = gap / 2;
-        r.addView(a, pa);
-        r.addView(b, pb);
-        return r;
-    }
-
-    /** Добавляет вертикальный отступ */
-    private View spacer(int heightDp) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(heightDp)));
-        return v;
-    }
-
-    /** Маленький заголовок секции */
-    private TextView sectionLabel(String text) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(TEXT_SEC);
-        tv.setTextSize(11f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setLetterSpacing(0.08f);
-        tv.setPadding(dp(2), 0, 0, dp(4));
-        return tv;
-    }
-
-    private void buildUi() {
-        // Корневой скролл с тёмным фоном
-        ScrollView rootScroll = new ScrollView(this);
-        rootScroll.setBackgroundColor(BG);
-        rootScroll.setFillViewport(true);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
-        root.setPadding(dp(16), dp(32), dp(16), dp(16));
-
-        // ── Шапка ──────────────────────────────────────────
-        TextView appTitle = new TextView(this);
-        appTitle.setText("OBD Scanner");
-        appTitle.setTextColor(TEXT_PRI);
-        appTitle.setTextSize(22f);
-        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        appTitle.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.addView(appTitle);
-
-        root.addView(spacer(4));
-
-        TextView appSub = new TextView(this);
-        appSub.setText("MK Media · Диагностика автомобиля");
-        appSub.setTextColor(TEXT_SEC);
-        appSub.setTextSize(12f);
-        appSub.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.addView(appSub);
-
-        root.addView(spacer(16));
-
-        // ── Карточка статуса ───────────────────────────────
-        FrameLayout statusCard = new FrameLayout(this);
-        statusCard.setBackground(roundRectStroke(CARD_BG, ACCENT_BLUE, 16));
-        statusCard.setPadding(dp(16), dp(14), dp(16), dp(14));
-        status = new TextView(this);
-        status.setTextSize(14f);
-        status.setTypeface(Typeface.DEFAULT_BOLD);
-        status.setTextColor(ACCENT_BLUE);
-        statusCard.addView(status);
-        root.addView(statusCard);
-
-        root.addView(spacer(16));
-
-        // ── Секция: Подключение ────────────────────────────
-        btnConnect = makePrimaryButton("⚡  Подключиться к адаптеру", ACCENT_BLUE, v -> onConnectClicked());
-        root.addView(btnConnect);
-
-        root.addView(spacer(16));
-
-        // ── Секция: Ошибки ─────────────────────────────────
-        root.addView(sectionLabel("ОШИБКИ"));
-        btnDtc   = makeButton("🔍  Прочитать ошибки",  ACCENT_RED,  v -> readDtc());
-        btnClear = makeButton("🗑  Стереть ошибки",    ACCENT_RED,  v -> confirmClear());
-        root.addView(row(btnDtc, btnClear));
-
-        root.addView(spacer(10));
-
-        // ── Секция: Данные ─────────────────────────────────
-        root.addView(sectionLabel("ДАННЫЕ"));
-        btnLive = makeButton("📊  Живые данные",   ACCENT_GRN, v -> toggleLive());
-        btnVin  = makeButton("🔖  Номер VIN",       ACCENT_GRN, v -> readVin());
-        root.addView(row(btnLive, btnVin));
-
-        root.addView(spacer(10));
-
-        // ── Секция: Диагностика ────────────────────────────
-        root.addView(sectionLabel("ДИАГНОСТИКА"));
-        btnScan    = makeButton("🛞  Блоки и пробег",    ACCENT_PUR, v -> scanEcus());
-        btnHistory = makeButton("📋  История проверок",  ACCENT_PUR, v -> showHistory());
-        root.addView(row(btnScan, btnHistory));
-
-        root.addView(spacer(10));
-
-        // ── Секция: Заметки и связь ────────────────────────
-        root.addView(sectionLabel("ЗАМЕТКИ И СВЯЗЬ"));
-        btnNote = makeButton("✏️  Заметка к машине", ACCENT_ORG, v -> editNote());
-        btnTg   = makeButton("✈️  Telegram",          ACCENT_ORG, v -> telegramDialog());
-        root.addView(row(btnNote, btnTg));
-        btnKm = makePrimaryButton("🔧  Поправить пробег", ACCENT_ORG, v -> editKm());
-        root.addView(btnKm);
-
-        root.addView(spacer(10));
-
-        // ── Секция: Экспорт ────────────────────────────────
-        root.addView(sectionLabel("ЭКСПОРТ"));
-        btnShare = makeButton("📤  Отправить отчёт",  ACCENT_GREY, v -> shareReport());
-        btnLog   = makeButton("📁  Отправить журнал", ACCENT_GREY, v -> shareLog());
-        root.addView(row(btnShare, btnLog));
-
-        root.addView(spacer(16));
-
-        // ── Текст вывода ───────────────────────────────────
-        FrameLayout outputCard = new FrameLayout(this);
-        outputCard.setBackground(roundRect(CARD_BG, 14));
-        outputCard.setPadding(dp(14), dp(12), dp(14), dp(12));
-        output = new TextView(this);
-        output.setTypeface(Typeface.MONOSPACE);
-        output.setTextSize(13f);
-        output.setTextColor(TEXT_PRI);
-        output.setTextIsSelectable(true);
-        output.setLineSpacing(dp(2), 1f);
-        outputCard.addView(output);
-
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        root.addView(outputCard, cardParams);
-
-        rootScroll.addView(root);
-        setContentView(rootScroll);
-    }
-
-    private void setConnectedUi(boolean connected) {
-        btnDtc.setEnabled(connected);
-        btnClear.setEnabled(connected);
-        btnLive.setEnabled(connected);
-        btnVin.setEnabled(connected);
-        btnScan.setEnabled(connected);
-        status.setText(connected
-                ? "✅  Подключено: " + deviceName
-                : "🔴  Не подключено");
-        status.setTextColor(connected ? ACCENT_GRN : ACCENT_RED);
-    }
-
-    /** Последний текст, который показан в окне вывода (нужен, чтобы добавить поправку пробега без потери текста). */
-    private volatile String lastShown = "";
-
-    private void show(String text) {
-        lastShown = text;
-        runOnUiThread(() -> output.setText(text));
-    }
-
-    /** Показать поправку пробега сверху уже выведенного текста. */
-    private void refreshKmLine() {
-        String base = lastShown == null ? "" : lastShown;
-        if (base.startsWith("ПРОБЕГ С ПОПРАВКОЙ")) {
-            int cut = base.indexOf("\n\n");
-            base = cut >= 0 ? base.substring(cut + 2) : "";
+    @Override
+    public void onBackPressed() {
+        if (stack.size() > 1) {
+            liveRunning = false;
+            screen++;
+            stack.pop();
+            refresh();
+        } else {
+            super.onBackPressed();
         }
-        show(kmCorrectionText() + base);
     }
 
-    private void setStatus(String text) {
-        runOnUiThread(() -> status.setText(text));
+    /** Новая страница: верхняя строка (назад + заголовок) и прокручиваемое содержимое. */
+    private LinearLayout page(String title, String action, Runnable onAction) {
+        LinearLayout root = ui.vbox();
+        root.setBackgroundColor(Ui.BG);
+        LinearLayout bar = ui.hbox();
+        bar.setPadding(ui.dp(8), ui.dp(12), ui.dp(12), ui.dp(4));
+        if (stack.size() > 1) {
+            TextView back = ui.text("‹", 30f, Ui.TEXT, false);
+            back.setPadding(ui.dp(10), 0, ui.dp(14), ui.dp(4));
+            back.setOnClickListener(v -> onBackPressed());
+            bar.addView(back);
+        } else {
+            bar.setPadding(ui.dp(20), ui.dp(16), ui.dp(12), ui.dp(4));
+        }
+        TextView t = ui.text(title, stack.size() > 1 ? 20f : 26f, Ui.TEXT, true);
+        bar.addView(t, Ui.weight(1));
+        if (action != null) {
+            TextView a = ui.chip(action, Ui.PRIMARY);
+            a.setOnClickListener(v -> onAction.run());
+            bar.addView(a);
+        }
+        root.addView(bar);
+        ScrollView sc = new ScrollView(this);
+        sc.setFillViewport(true);
+        LinearLayout content = ui.vbox();
+        content.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(28));
+        sc.addView(content);
+        root.addView(sc, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+        return content;
     }
 
-    // ---------- подключение ----------
+    private void ui(Runnable r) {
+        runOnUiThread(r);
+    }
+
+    /** Выполнить на экране s, только если пользователь всё ещё на нём. */
+    private void onScreen(int s, Runnable r) {
+        runOnUiThread(() -> {
+            if (screen == s) r.run();
+        });
+    }
+
+    private void toast(String msg) {
+        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+    }
+
+    private LinearLayout loadingCard(String text) {
+        LinearLayout c = ui.card();
+        LinearLayout r = ui.hbox();
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminateTintList(ColorStateList.valueOf(Ui.PRIMARY));
+        r.addView(pb, new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
+        TextView t = ui.text(text, 14.5f, Ui.TEXT, false);
+        t.setPadding(ui.dp(14), 0, 0, 0);
+        r.addView(t, Ui.weight(1));
+        c.addView(r);
+        return c;
+    }
+
+    private TextView mono(String s) {
+        TextView t = ui.text(s, 12.5f, Ui.TEXT, false);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setTextIsSelectable(true);
+        t.setLineSpacing(ui.dp(2), 1f);
+        return t;
+    }
+
+    private boolean needConnection() {
+        if (connected && obd != null) return true;
+        new AlertDialog.Builder(this)
+                .setTitle("Адаптер не подключён")
+                .setMessage("Вставьте адаптер в разъём OBD, включите зажигание и подключитесь.")
+                .setPositiveButton("Подключить", (d, w) -> onConnectClicked())
+                .setNegativeButton("Отмена", null)
+                .show();
+        return false;
+    }
+
+    // ============================== главный экран ==============================
+
+    private void homeScreen() {
+        LinearLayout c = page("OBD Scanner", null, null);
+        Garage.Car car = Garage.current(this);
+
+        // машина
+        LinearLayout carCard = ui.card();
+        carCard.setBackground(ui.ripple(ui.rrStroke(Ui.SURFACE, Ui.STROKE, 20)));
+        LinearLayout top = ui.hbox();
+        top.addView(ui.badge("🚗", Ui.PRIMARY, 52));
+        LinearLayout tx = ui.vbox();
+        tx.setPadding(ui.dp(14), 0, 0, 0);
+        tx.addView(ui.text(car != null ? car.title() : "Выберите машину", 19f, Ui.TEXT, true));
+        String sub = car != null ? car.subtitle() : "Гараж: добавьте машину вручную или по VIN";
+        tx.addView(ui.text(sub.isEmpty() ? "Нажмите, чтобы указать год и топливо" : sub, 12.5f, Ui.TEXT2, false));
+        top.addView(tx, Ui.weight(1));
+        top.addView(ui.text("›", 24f, Ui.TEXT2, false));
+        carCard.addView(top);
+        carCard.setOnClickListener(v -> go(this::garageScreen));
+        c.addView(carCard);
+
+        // подключение
+        LinearLayout conn = ui.card();
+        LinearLayout cr = ui.hbox();
+        TextView dot = ui.text("●", 14f, connected ? Ui.GREEN : Ui.RED, false);
+        cr.addView(dot);
+        TextView st = ui.text(connected ? "Подключено: " + deviceName : "Адаптер не подключён", 15f, Ui.TEXT, true);
+        st.setPadding(ui.dp(8), 0, 0, 0);
+        cr.addView(st, Ui.weight(1));
+        conn.addView(cr);
+        if (connected) {
+            LinearLayout chips = ui.hbox();
+            chips.setPadding(0, ui.dp(10), 0, 0);
+            chips.addView(ui.chip(obd != null && obd.can ? "CAN" : "K-line", Ui.CYAN));
+            if (!voltage.isEmpty()) {
+                TextView v = ui.chip("🔋 " + voltage, voltageColor());
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+                p.leftMargin = ui.dp(8);
+                chips.addView(v, p);
+            }
+            if (!lastVin.isEmpty()) {
+                TextView v = ui.chip("VIN …" + lastVin.substring(Math.max(0, lastVin.length() - 6)), Ui.PURPLE);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+                p.leftMargin = ui.dp(8);
+                chips.addView(v, p);
+            }
+            conn.addView(chips);
+            if (!protocol.isEmpty()) {
+                TextView pr = ui.text(protocol, 12f, Ui.TEXT2, false);
+                pr.setPadding(0, ui.dp(8), 0, 0);
+                conn.addView(pr);
+            }
+        } else {
+            TextView hint = ui.text("Вставьте адаптер, включите зажигание (или заведите машину) и нажмите «Подключить».", 13f, Ui.TEXT2, false);
+            hint.setPadding(0, ui.dp(6), 0, ui.dp(10));
+            conn.addView(hint);
+            conn.addView(ui.button("⚡  Подключить адаптер", Ui.PRIMARY, true, this::onConnectClicked));
+        }
+        c.addView(conn, ui.matchTop(12));
+
+        if (connected) {
+            c.addView(ui.button("🩺  Проверить машину", Ui.GREEN, true, () -> go(this::dtcScreen)), ui.matchTop(12));
+        }
+
+        c.addView(ui.label("Диагностика"));
+        c.addView(ui.pair(
+                ui.tile("⚠️", "Ошибки", dtcSummaryShort(), Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }),
+                ui.tile("📈", "Живые данные", "Все датчики машины с графиками", Ui.GREEN, () -> { if (needConnection()) go(this::liveScreen); })));
+        c.addView(ui.pair(
+                ui.tile("⏱", "Приборы", "Стрелочные приборы в реальном времени", Ui.CYAN, () -> { if (needConnection()) go(this::gaugesScreen); }),
+                ui.tile("✅", "Готовность систем", "Самопроверки двигателя — важно при покупке", Ui.YELLOW, () -> { if (needConnection()) go(this::readinessScreen); })));
+        c.addView(ui.pair(
+                ui.tile("📸", "Стоп-кадр", "Данные в момент появления ошибки", Ui.ORANGE, () -> { if (needConnection()) go(this::freezeScreen); }),
+                ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
+
+        c.addView(ui.label("Расширенное"));
+        c.addView(ui.pair(
+                ui.tile("🛞", "Блоки и пробег", "Все блоки управления, поиск пробега", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); }),
+                ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen))));
+        c.addView(ui.pair(
+                ui.tile("📤", "Отчёт", "Отправить или переслать отчёт", Ui.GREEN, () -> go(this::reportScreen)),
+                ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen))));
+
+        TextView ver = ui.text("Версия " + BuildConfig.VERSION_NAME + " · MK Media", 11.5f, Ui.TEXT2, false);
+        ver.setGravity(Gravity.CENTER);
+        ver.setPadding(0, ui.dp(10), 0, 0);
+        c.addView(ver);
+    }
+
+    private int voltageColor() {
+        try {
+            double v = Double.parseDouble(voltage.replace("V", "").replace(",", ".").trim());
+            if (v < 11.8) return Ui.RED;
+            if (v < 12.3) return Ui.ORANGE;
+            return Ui.GREEN;
+        } catch (NumberFormatException e) {
+            return Ui.TEXT2;
+        }
+    }
+
+    private String dtcSummaryShort() {
+        if (dtcStored == null) return "Прочитать и расшифровать коды, стереть";
+        int n = dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+        return n == 0 ? "Ошибок нет ✓" : "Найдено: " + n;
+    }
+
+    // ============================== подключение ==============================
 
     private void onConnectClicked() {
         if (Build.VERSION.SDK_INT >= 31) {
@@ -338,114 +333,434 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
         if (code == 1) {
-            boolean allGranted = true;
-            for (int r : res) if (r != PackageManager.PERMISSION_GRANTED) { allGranted = false; break; }
-            if (allGranted) chooseDevice();
-            else show("Нужно разрешение «Устройства поблизости» — без него Bluetooth не работает.");
+            boolean ok = true;
+            for (int r : res) if (r != PackageManager.PERMISSION_GRANTED) ok = false;
+            if (ok) chooseDevice();
+            else toast("Нужно разрешение «Устройства поблизости» — без него Bluetooth не работает.");
         }
     }
 
     private void chooseDevice() {
         BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
         if (ad == null || !ad.isEnabled()) {
-            show("Включите Bluetooth на телефоне и нажмите кнопку ещё раз.");
+            toast("Включите Bluetooth на телефоне и нажмите ещё раз.");
             return;
         }
         List<BluetoothDevice> list = new ArrayList<>(ad.getBondedDevices());
         if (list.isEmpty()) {
-            show("Нет связанных устройств. Откройте настройки Bluetooth, найдите OBDLink LX и свяжите его (PIN 1234 или 0000).");
+            toast("Нет связанных устройств. В настройках Bluetooth свяжите адаптер (PIN 1234 или 0000).");
             return;
         }
-        // адаптеры с «OBD» в названии — наверх
         list.sort((x, y) -> Boolean.compare(looksLikeObd(y), looksLikeObd(x)));
         String[] names = new String[list.size()];
         for (int i = 0; i < names.length; i++) {
             BluetoothDevice d = list.get(i);
-            String n = d.getName() != null ? d.getName() : "Без имени";
-            names[i] = n + "\n" + d.getAddress();
+            names[i] = (d.getName() != null ? d.getName() : "Без имени") + "\n" + d.getAddress();
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Выберите адаптер")
-                .setItems(names, (dlg, i) -> connect(list.get(i)))
-                .show();
+        new AlertDialog.Builder(this).setTitle("Выберите адаптер").setItems(names, (dlg, i) -> connect(list.get(i))).show();
     }
 
     private boolean looksLikeObd(BluetoothDevice d) {
         String n = d.getName();
         if (n == null) return false;
         n = n.toUpperCase(Locale.ROOT);
-        return n.contains("OBD") || n.contains("ELM") || n.contains("VLINK") || n.contains("STN");
+        return n.contains("OBD") || n.contains("ELM") || n.contains("VLINK") || n.contains("STN") || n.contains("VGATE");
     }
 
     private void connect(BluetoothDevice dev) {
         liveRunning = false;
         lastVin = "";
-        lastDtcText = "";
-        lastLiveText = "";
-        lastScanText = "";
+        protocol = "";
+        voltage = "";
+        supportedPids = null;
+        dtcStored = dtcPending = dtcPermanent = null;
+        readiness = null;
+        lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
         sessionAnomalies.clear();
         EcuScanner.lastClusterKm = -1; // пробег прошлой машины не должен попасть к новой
         deviceName = dev.getName() != null ? dev.getName() : dev.getAddress();
-        setStatus("Подключаюсь к " + deviceName + "…");
-        show("Подключаюсь. Это может занять до 15 секунд…");
+        AlertDialog wait = new AlertDialog.Builder(this).setTitle("Подключение")
+                .setMessage("Подключаюсь к " + deviceName + "… До 15 секунд.").setCancelable(false).show();
         worker.submit(() -> {
             try {
                 if (obd != null) obd.close();
                 ObdConnection c = new ObdConnection();
                 c.connect(dev);
                 obd = c;
-                runOnUiThread(() -> setConnectedUi(true));
+                connected = true;
+                voltage = obd.send("ATRV", 1500).replace(">", "").trim();
+                protocol = obd.send("ATDP", 1500).replace(">", "").replace("AUTO,", "").trim();
                 if (c.carResponding) {
-                    show("Готово. Адаптер подключён, машина отвечает ("
-                            + (c.can ? "шина CAN" : "старый протокол") + ").\n\n"
-                            + "Теперь можно читать ошибки и данные.");
-                } else {
-                    show("Адаптер подключён, но машина не отвечает.\n"
-                            + "Заведите машину или поверните ключ до упора (должна загореться приборная панель), проверьте, что адаптер плотно вставлен, и подключитесь снова.");
+                    String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                    if (VehicleCatalog.validVin(vin)) lastVin = vin;
+                    ui(this::matchCarByVin);
                 }
+                ui(() -> {
+                    wait.dismiss();
+                    if (!c.carResponding) {
+                        new AlertDialog.Builder(this).setTitle("Машина не отвечает")
+                                .setMessage("Адаптер подключён, но машина молчит. Включите зажигание до упора (должна загореться приборная панель) или заведите двигатель и подключитесь снова.")
+                                .setPositiveButton("Понятно", null).show();
+                    }
+                    refresh();
+                });
             } catch (Exception e) {
                 AppLog.logError("подключение", e);
-                runOnUiThread(() -> setConnectedUi(false));
-                show("Не удалось подключиться: " + e.getMessage()
-                        + "\n\nПроверьте: машина заведена (или ключ повёрнут до упора), адаптер вставлен плотно, адаптер связан с телефоном в настройках Bluetooth.");
+                connected = false;
+                ui(() -> {
+                    wait.dismiss();
+                    new AlertDialog.Builder(this).setTitle("Не удалось подключиться")
+                            .setMessage(e.getMessage() + "\n\nПроверьте: зажигание включено, адаптер вставлен плотно и связан с телефоном в настройках Bluetooth.")
+                            .setPositiveButton("Понятно", null).show();
+                    refresh();
+                });
             }
         });
+    }
+
+    /** По VIN найти машину в гараже; новой — предложить добавить (марка и год по VIN). */
+    private void matchCarByVin() {
+        if (lastVin.isEmpty()) return;
+        Garage.Car known = Garage.byVin(this, lastVin);
+        if (known != null) {
+            Garage.setCurrent(this, known.id);
+            refresh();
+            return;
+        }
+        Garage.Car cur = Garage.current(this);
+        if (cur != null && cur.vin.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Это " + cur.title() + "?")
+                    .setMessage("Машина сообщила VIN " + lastVin + ". Запомнить его для выбранной машины?")
+                    .setPositiveButton("Да", (d, w) -> { cur.vin = lastVin; Garage.save(this, cur); refresh(); })
+                    .setNegativeButton("Нет, другая", (d, w) -> addCarFromVin())
+                    .show();
+            return;
+        }
+        addCarFromVin();
+    }
+
+    private void addCarFromVin() {
+        Garage.Car car = Garage.newCar();
+        car.vin = lastVin;
+        car.make = VehicleCatalog.makeFromVin(lastVin);
+        car.year = VehicleCatalog.yearFromVin(lastVin);
+        Garage.save(this, car);
+        Garage.setCurrent(this, car.id);
+        toast("Машина добавлена в гараж по VIN" + (car.make.isEmpty() ? "" : ": " + car.make + (car.year > 0 ? " " + car.year : "")));
+        refresh();
     }
 
     private void runTask(ObdTask task) {
         liveRunning = false;
         worker.submit(() -> {
             if (obd == null) {
-                show("Сначала подключитесь к адаптеру.");
+                toast("Сначала подключите адаптер.");
                 return;
             }
             try {
                 task.run();
             } catch (IOException e) {
                 AppLog.logError("связь", e);
-                runOnUiThread(() -> setConnectedUi(false));
-                show("Связь потеряна: " + e.getMessage() + "\nПодключитесь заново.");
+                connected = false;
+                toast("Связь с адаптером потеряна: " + e.getMessage() + ". Подключитесь заново.");
+                ui(this::refresh);
             } catch (Exception e) {
                 AppLog.logError("задача", e);
-                show("Ошибка: " + e + "\n\nПричина записана в журнал — нажмите «Отправить журнал».");
+                toast("Ошибка: " + e + ". Причина в журнале.");
             }
         });
     }
 
-    // ---------- ошибки ----------
+    // ============================== гараж ==============================
+
+    private void garageScreen() {
+        LinearLayout c = page("Гараж", null, null);
+        List<Garage.Car> cars = Garage.all(this);
+        Garage.Car cur = Garage.current(this);
+        if (cars.isEmpty()) {
+            TextView t = ui.text("Здесь будут ваши машины. Добавьте машину — по ней приложение подскажет расшифровки и сохранит историю.", 14f, Ui.TEXT2, false);
+            t.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+            c.addView(t);
+        }
+        for (Garage.Car car : cars) {
+            boolean isCur = cur != null && cur.id.equals(car.id);
+            View row = ui.listRow(isCur ? "✓" : "🚗", isCur ? Ui.GREEN : Ui.PRIMARY, car.title(),
+                    car.subtitle().isEmpty() ? "Нажмите, чтобы выбрать" : car.subtitle(), () -> {
+                        Garage.setCurrent(this, car.id);
+                        onBackPressed();
+                    });
+            row.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this).setTitle(car.title())
+                        .setItems(new String[]{"Изменить", "Удалить из гаража"}, (d, w) -> {
+                            if (w == 0) {
+                                editCar = car;
+                                go(this::makeScreen);
+                            } else {
+                                Garage.remove(this, car.id);
+                                refresh();
+                            }
+                        }).show();
+                return true;
+            });
+            c.addView(row);
+        }
+        c.addView(ui.label("Добавить машину"));
+        c.addView(ui.listRow("🔎", Ui.GREEN, "Определить автоматически", "Прочитать VIN из машины: марка и год определятся сами", () -> {
+            if (!needConnection()) return;
+            runTask(() -> {
+                String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                ui(() -> {
+                    if (VehicleCatalog.validVin(vin)) {
+                        lastVin = vin;
+                        Garage.Car known = Garage.byVin(this, vin);
+                        if (known != null) {
+                            Garage.setCurrent(this, known.id);
+                            toast("Эта машина уже в гараже — выбрана");
+                            refresh();
+                            return;
+                        }
+                        editCar = Garage.newCar();
+                        editCar.vin = vin;
+                        editCar.make = VehicleCatalog.makeFromVin(vin);
+                        editCar.year = VehicleCatalog.yearFromVin(vin);
+                        if (editCar.make.isEmpty()) go(this::makeScreen);
+                        else go(this::modelScreen);
+                    } else {
+                        new AlertDialog.Builder(this).setTitle("VIN не получен")
+                                .setMessage("Эта машина не отдаёт VIN по OBD (так бывает на машинах до ~2008 года). Выберите марку и модель вручную.")
+                                .setPositiveButton("Выбрать вручную", (d, w) -> { editCar = Garage.newCar(); go(this::makeScreen); })
+                                .setNegativeButton("Отмена", null).show();
+                    }
+                });
+            });
+        }));
+        c.addView(ui.listRow("✍️", Ui.PRIMARY, "Выбрать вручную", "Марка → модель → год → топливо", () -> {
+            editCar = Garage.newCar();
+            go(this::makeScreen);
+        }));
+        TextView hint = ui.text("Долгое нажатие на машину — изменить или удалить.", 12f, Ui.TEXT2, false);
+        hint.setPadding(ui.dp(4), ui.dp(6), 0, 0);
+        c.addView(hint);
+    }
+
+    private Garage.Car editCar;
+
+    private void makeScreen() {
+        LinearLayout c = page("Марка", null, null);
+        EditText search = new EditText(this);
+        search.setHint("🔍  Поиск марки");
+        search.setHintTextColor(Ui.TEXT2);
+        search.setTextColor(Ui.TEXT);
+        search.setSingleLine(true);
+        search.setBackground(ui.rrStroke(Ui.SURFACE, Ui.STROKE, 14));
+        search.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        c.addView(search);
+        LinearLayout list = ui.vbox();
+        c.addView(list, ui.matchTop(12));
+        Runnable fill = () -> {
+            list.removeAllViews();
+            String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for (String make : VehicleCatalog.MODELS.keySet()) {
+                if (!q.isEmpty() && !make.toLowerCase(Locale.ROOT).contains(q)) continue;
+                list.addView(ui.listRow(null, 0, make, null, () -> {
+                    editCar.make = make;
+                    go(this::modelScreen);
+                }));
+            }
+            if (!q.isEmpty()) {
+                String typed = search.getText().toString().trim();
+                list.addView(ui.listRow("➕", Ui.GREEN, "Другая марка: «" + typed + "»", null, () -> {
+                    editCar.make = typed;
+                    go(this::modelScreen);
+                }));
+            }
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int d) {}
+            public void onTextChanged(CharSequence s, int a, int b, int d) {}
+            public void afterTextChanged(Editable s) { fill.run(); }
+        });
+        fill.run();
+    }
+
+    private void modelScreen() {
+        LinearLayout c = page(editCar.make, null, null);
+        String[] models = VehicleCatalog.MODELS.get(editCar.make);
+        if (models != null) {
+            for (String m : models) {
+                c.addView(ui.listRow(null, 0, m, null, () -> {
+                    editCar.model = m;
+                    go(this::yearScreen);
+                }));
+            }
+        }
+        c.addView(ui.listRow("✍️", Ui.PRIMARY, "Другая модель", "Ввести название", () -> {
+            EditText et = new EditText(this);
+            et.setText(editCar.model);
+            new AlertDialog.Builder(this).setTitle("Модель").setView(et)
+                    .setPositiveButton("Дальше", (d, w) -> {
+                        editCar.model = et.getText().toString().trim();
+                        go(this::yearScreen);
+                    }).setNegativeButton("Отмена", null).show();
+        }));
+    }
+
+    private void yearScreen() {
+        LinearLayout c = page("Год выпуска", null, null);
+        if (editCar.year > 0) {
+            c.addView(ui.listRow("✓", Ui.GREEN, String.valueOf(editCar.year), "Определён по VIN", () -> go(this::fuelScreen)));
+        }
+        int now = Calendar.getInstance().get(Calendar.YEAR);
+        LinearLayout grid = null;
+        int col = 0;
+        for (int y = now; y >= 1990; y--) {
+            if (col == 0) {
+                grid = ui.hbox();
+                c.addView(grid, ui.matchTop(8));
+            }
+            final int year = y;
+            TextView b = ui.button(String.valueOf(y), Ui.PRIMARY, false, () -> {
+                editCar.year = year;
+                go(this::fuelScreen);
+            });
+            LinearLayout.LayoutParams p = Ui.weight(1);
+            p.leftMargin = ui.dp(4);
+            p.rightMargin = ui.dp(4);
+            grid.addView(b, p);
+            col = (col + 1) % 4;
+        }
+    }
+
+    private void fuelScreen() {
+        LinearLayout c = page("Топливо", null, null);
+        String[][] fuels = {{"⛽", "Бензин"}, {"🛢", "Дизель"}, {"🔋", "Гибрид"}, {"⚡", "Электро"}, {"🔥", "Газ (LPG/CNG)"}};
+        for (String[] f : fuels) {
+            c.addView(ui.listRow(f[0], Ui.ORANGE, f[1], null, () -> {
+                editCar.fuel = f[1];
+                Garage.save(this, editCar);
+                Garage.setCurrent(this, editCar.id);
+                toast("Сохранено: " + editCar.title());
+                // вернуться на главный экран
+                while (stack.size() > 1) stack.pop();
+                screen++;
+                refresh();
+            }));
+        }
+    }
+
+    // ============================== ошибки ==============================
+
+    private void dtcScreen() {
+        LinearLayout c = page("Ошибки", "Обновить", this::readDtc);
+        if (dtcStored == null) {
+            c.addView(loadingCard("Читаю ошибки двигателя и готовность систем…"));
+            readDtc();
+            return;
+        }
+        int total = dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+        LinearLayout sum = ui.card();
+        LinearLayout r = ui.hbox();
+        r.addView(ui.badge(total == 0 ? "✓" : "!", total == 0 ? Ui.GREEN : Ui.RED, 56));
+        LinearLayout tx = ui.vbox();
+        tx.setPadding(ui.dp(14), 0, 0, 0);
+        tx.addView(ui.text(total == 0 ? "Ошибок нет" : "Найдено ошибок: " + total, 20f, Ui.TEXT, true));
+        tx.addView(ui.text("Лампа Check Engine " + (milOn ? "горит" : "не горит") + " · " + HistoryStore.date(dtcTime), 12.5f,
+                milOn ? Ui.ORANGE : Ui.TEXT2, false));
+        r.addView(tx, Ui.weight(1));
+        sum.addView(r);
+        if (readiness != null) {
+            sum.addView(ui.divider());
+            int ready = readiness.supported - readiness.notReady;
+            sum.addView(ui.kv("Готовность систем", ready + " из " + readiness.supported,
+                    readiness.notReady == 0 ? Ui.GREEN : readiness.notReady >= 2 ? Ui.ORANGE : Ui.YELLOW));
+            sum.addView(ui.bar(readiness.supported == 0 ? 0 : ready / (float) readiness.supported,
+                    readiness.notReady == 0 ? Ui.GREEN : Ui.ORANGE));
+            if (readiness.notReady >= 2) {
+                TextView w = ui.text("⚠ Не готовы несколько систем — так бывает, если ошибки недавно стирали или снимали аккумулятор.", 12.5f, Ui.ORANGE, false);
+                w.setPadding(0, ui.dp(8), 0, 0);
+                sum.addView(w);
+            }
+        }
+        c.addView(sum);
+
+        dtcSection(c, "Сохранённые", dtcStored, Ui.RED);
+        dtcSection(c, "Ожидающие (ещё не подтверждены)", dtcPending, Ui.ORANGE);
+        dtcSection(c, "Постоянные (сброс их не стирает)", dtcPermanent, Ui.PURPLE);
+
+        LinearLayout btns = ui.hbox();
+        btns.setPadding(0, ui.dp(16), 0, 0);
+        LinearLayout.LayoutParams p1 = Ui.weight(1);
+        p1.rightMargin = ui.dp(6);
+        btns.addView(ui.button("📸  Стоп-кадр", Ui.ORANGE, false, () -> go(this::freezeScreen)), p1);
+        LinearLayout.LayoutParams p2 = Ui.weight(1);
+        p2.leftMargin = ui.dp(6);
+        btns.addView(ui.button("🗑  Стереть", Ui.RED, true, this::confirmClear), p2);
+        c.addView(btns);
+
+        if (!dtcExtra.isEmpty()) {
+            c.addView(ui.label("Подробности"));
+            LinearLayout ex = ui.card();
+            ex.addView(mono(dtcExtra));
+            c.addView(ex);
+        }
+    }
+
+    private void dtcSection(LinearLayout c, String title, List<String> codes, int color) {
+        c.addView(ui.label(title + " · " + codes.size()));
+        if (codes.isEmpty()) {
+            TextView t = ui.text("— нет —", 13.5f, Ui.TEXT2, false);
+            t.setPadding(ui.dp(4), 0, 0, 0);
+            c.addView(t);
+            return;
+        }
+        String make = Garage.current(this) != null ? Garage.current(this).make : "";
+        for (String code : codes) {
+            int sev = DtcDatabase.severity(code);
+            int sc = sev == 2 ? Ui.RED : sev == 1 ? Ui.ORANGE : Ui.YELLOW;
+            String desc = DtcDatabase.describe(code);
+            LinearLayout card = ui.card();
+            card.setBackground(ui.ripple(ui.rrStroke(Ui.SURFACE, Ui.alpha(sc, 0x66), 16)));
+            LinearLayout head = ui.hbox();
+            head.addView(ui.text(code, 18f, sc, true), Ui.weight(1));
+            head.addView(ui.chip(sev == 2 ? "Срочно" : sev == 1 ? "Внимание" : "Не опасно", sc));
+            card.addView(head);
+            TextView d = ui.text(desc, 14f, Ui.TEXT, false);
+            d.setPadding(0, ui.dp(6), 0, 0);
+            card.addView(d);
+            card.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(code).setMessage(desc
+                            + "\n\nТочная причина зависит от машины. Поиск покажет, что пишут владельцы этой марки.")
+                    .setPositiveButton("Искать в интернете", (dl, w) -> {
+                        try {
+                            String q = URLEncoder.encode(code + " " + make, "UTF-8");
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + q)));
+                        } catch (Exception e) {
+                            toast("Не открылся браузер");
+                        }
+                    })
+                    .setNegativeButton("Закрыть", null).show());
+            c.addView(card, ui.matchTop(0));
+            View gap = new View(this);
+            c.addView(gap, new LinearLayout.LayoutParams(1, ui.dp(8)));
+        }
+    }
 
     private void readDtc() {
-        show("Читаю ошибки…");
+        final int s = screen;
+        if (dtcStored != null) {
+            dtcStored = null;
+            refresh();
+            return; // dtcScreen сам запустит чтение
+        }
         runTask(() -> {
             StringBuilder sb = new StringBuilder();
             if (lastVin.isEmpty()) {
-                lastVin = ObdParser.parseVin(obd.send("0902", 6000));
+                String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                if (VehicleCatalog.validVin(vin)) lastVin = vin;
             }
             String vin = lastVin;
             if (!vin.isEmpty()) sb.append("VIN: ").append(vin).append("\n");
             boolean mil = false;
-            String r = obd.send("0101", 4000);
-            List<Integer> st = ObdParser.findData(r, 1, 0x01);
+            List<Integer> st = ObdParser.findData(obd.send("0101", 4000), 1, 0x01);
             if (st != null && !st.isEmpty()) {
                 mil = (st.get(0) & 0x80) != 0;
                 sb.append("Лампа Check Engine: ").append(mil ? "ГОРИТ" : "не горит").append("\n");
@@ -454,57 +769,49 @@ public class MainActivity extends Activity {
             sb.append("\n");
             ObdParser.Readiness rd = ObdParser.readiness(st);
             if (rd != null) {
-                sb.append("ГОТОВНОСТЬ СИСТЕМ (важно при продаже):\n");
+                sb.append("ГОТОВНОСТЬ СИСТЕМ:\n");
                 for (String l : rd.lines) sb.append("  ").append(l).append("\n");
-                if (rd.notReady >= 2) {
-                    sb.append("⚠ Не готовы несколько систем. Так бывает, если ошибки недавно стирали или отключали аккумулятор.\n");
-                }
                 sb.append("\n");
                 AppLog.log("Готовность систем: не готово " + rd.notReady + " из " + rd.supported);
             }
             List<List<String>> found = new ArrayList<>();
-            String[][] sections = {
-                    {"03", "СОХРАНЁННЫЕ ОШИБКИ"},
-                    {"07", "ОЖИДАЮЩИЕ (появлялись, но ещё не подтверждены)"},
-                    {"0A", "ПОСТОЯННЫЕ (сброс их не стирает)"}
-            };
-            for (String[] s : sections) {
-                int mode = Integer.parseInt(s[0], 16);
-                String raw = obd.send(s[0], 6000);
-                Set<String> codes = new java.util.LinkedHashSet<>();
-                for (List<Integer> data : ObdParser.findAllData(raw, mode, -1)) {
-                    codes.addAll(ObdParser.parseDtcs(data, obd.can));
-                }
+            String[][] sections = {{"03", "СОХРАНЁННЫЕ ОШИБКИ"}, {"07", "ОЖИДАЮЩИЕ"}, {"0A", "ПОСТОЯННЫЕ"}};
+            for (String[] sec : sections) {
+                int mode = Integer.parseInt(sec[0], 16);
+                String raw = obd.send(sec[0], 6000);
+                Set<String> codes = new LinkedHashSet<>();
+                for (List<Integer> data : ObdParser.findAllData(raw, mode, -1)) codes.addAll(ObdParser.parseDtcs(data, obd.can));
                 found.add(new ArrayList<>(codes));
-                AppLog.log("Ошибки режим " + s[0] + ": " + codes);
-                sb.append(s[1]).append(":\n");
-                if (codes.isEmpty()) {
-                    sb.append("  — нет —\n");
-                } else {
-                    for (String c : codes) {
-                        sb.append("  ").append(c).append(" — ").append(DtcDatabase.describe(c)).append("\n");
-                    }
-                }
+                AppLog.log("Ошибки режим " + sec[0] + ": " + codes);
+                sb.append(sec[1]).append(":\n");
+                if (codes.isEmpty()) sb.append("  — нет —\n");
+                for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code)).append("\n");
                 sb.append("\n");
             }
+            StringBuilder extra = new StringBuilder();
             if (EcuScanner.maybeVag(vin)) {
-                sb.append("Это стандартные ошибки двигателя. Ниже — ошибки всех остальных блоков VAG:\n\n");
-                sb.append(EcuScanner.readVagFaults(obd));
+                String vag = EcuScanner.readVagFaults(obd);
+                sb.append("Ошибки остальных блоков VAG:\n\n").append(vag);
+                extra.append("Ошибки остальных блоков VAG:\n\n").append(vag).append("\n");
             }
-            HistoryStore.Entry cur = new HistoryStore.Entry(System.currentTimeMillis(), vin, mil,
-                    found.get(0), found.get(1), found.get(2));
+            HistoryStore.Entry cur = new HistoryStore.Entry(System.currentTimeMillis(), vin, mil, found.get(0), found.get(1), found.get(2));
             HistoryStore.Entry prev = HistoryStore.lastFor(HistoryStore.readAll(getFilesDir()), vin);
-            if (prev != null) {
-                sb.append(HistoryStore.diffText(prev, cur));
-            } else {
-                sb.append("Это первая проверка этой машины в приложении.\n\n");
-            }
-            if (vin.isEmpty()) {
-                sb.append("VIN не определён — сравнение и история могут относиться к другой машине.\n");
-            }
+            String diff = prev != null ? HistoryStore.diffText(prev, cur) : "Это первая проверка этой машины в приложении.\n";
+            sb.append(diff);
+            extra.append(diff);
             HistoryStore.append(getFilesDir(), cur);
             lastDtcText = sb.toString();
-            show(kmCorrectionText() + lastDtcText);
+            final boolean milF = mil;
+            ui(() -> {
+                milOn = milF;
+                readiness = rd;
+                dtcStored = found.get(0);
+                dtcPending = found.get(1);
+                dtcPermanent = found.get(2);
+                dtcExtra = extra.toString().trim();
+                dtcTime = System.currentTimeMillis();
+                if (screen == s) refresh();
+            });
             if (ExtraStore.autoSend(this)) {
                 String err = TelegramSender.send(ExtraStore.token(this), ExtraStore.chat(this), buildReportText());
                 toast(err == null ? "Отчёт отправлен в Telegram" : "В Telegram не отправилось: " + err);
@@ -515,153 +822,472 @@ public class MainActivity extends Activity {
     private void confirmClear() {
         new AlertDialog.Builder(this)
                 .setTitle("Стереть ошибки?")
-                .setMessage("Это нельзя отменить. Сохранённые ошибки и данные «замороженного кадра» пропадут, лампа погаснет.\n\n"
-                        + "Стираются только ошибки двигателя. Если вы осматриваете машину перед покупкой — сначала прочитайте ошибки и сохраните отчёт: "
-                        + "после стирания проблемы не видны, пока не вернутся.")
-                .setPositiveButton("Стереть", (d, w) -> clearDtc())
+                .setMessage("Сохранённые ошибки и стоп-кадр пропадут, лампа погаснет, готовность систем сбросится.\n\n"
+                        + "Стираются ошибки двигателя (стандартным способом). Перед покупкой машины сначала сохраните отчёт: "
+                        + "после стирания проблемы не видны, пока не вернутся.\n\nДвигатель должен быть заглушен, зажигание включено.")
+                .setPositiveButton("Стереть", (d, w) -> runTask(() -> {
+                    AppLog.log("Пользователь стирает ошибки");
+                    String raw = obd.send("04", 6000);
+                    boolean ok = ObdParser.findData(raw, 4, -1) != null;
+                    toast(ok ? "Ошибки стёрты. Если неисправность осталась — ошибка вернётся."
+                            : "Машина не подтвердила стирание. Заглушите двигатель, оставьте зажигание включённым и повторите.");
+                    ui(() -> {
+                        dtcStored = null;
+                        refresh();
+                    });
+                }))
                 .setNegativeButton("Отмена", null)
                 .show();
     }
 
-    private void clearDtc() {
-        show("Стираю ошибки…");
-        runTask(() -> {
-            AppLog.log("Пользователь стирает ошибки");
-            String raw = obd.send("04", 6000);
-            if (ObdParser.findData(raw, 4, -1) != null) {
-                show("Ошибки двигателя стёрты (стандартным способом). Ошибки других блоков — ABS, центральная электроника, приборка и т.д. — этим способом не стираются. Если проблема осталась, ошибки вернутся.");
-            } else {
-                show("Машина не подтвердила стирание. Попробуйте при включённом зажигании и заглушенном двигателе.");
-            }
-        });
+    // ============================== живые данные ==============================
+
+    private static final int[] DEFAULT_LIVE = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x10, 0x0B, 0x0F, 0x42, 0x06, 0x07, 0x5C, 0x2F};
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("ui", MODE_PRIVATE);
     }
 
-    // ---------- VIN ----------
-
-    private void readVin() {
-        show("Читаю VIN…");
-        runTask(() -> {
-            String raw = obd.send("0902", 6000);
-            String vin = ObdParser.parseVin(raw);
-            if (vin.isEmpty()) {
-                show("Машина не отдаёт VIN через OBD (так бывает на старых авто).");
-            } else {
-                lastVin = vin;
-                show("VIN: " + vin);
+    private List<Integer> chosenPids() {
+        List<Integer> out = new ArrayList<>();
+        String saved = prefs().getString("live_pids", "");
+        if (!saved.isEmpty()) {
+            for (String s : saved.split(",")) {
+                try {
+                    out.add(Integer.parseInt(s.trim(), 16));
+                } catch (NumberFormatException ignored) {
+                }
             }
-        });
+        } else {
+            for (int p : DEFAULT_LIVE) out.add(p);
+        }
+        List<Integer> res = new ArrayList<>();
+        for (int p : out) if (Pids.get(p) != null && (supportedPids == null || supportedPids.contains(p))) res.add(p);
+        return res;
     }
 
-    // ---------- живые данные ----------
+    private void choosePids() {
+        List<Integer> avail = new ArrayList<>();
+        for (int p : Pids.ALL.keySet()) if (supportedPids == null || supportedPids.contains(p)) avail.add(p);
+        String[] names = new String[avail.size()];
+        boolean[] on = new boolean[avail.size()];
+        List<Integer> cur = chosenPids();
+        for (int i = 0; i < avail.size(); i++) {
+            Pids.Pid p = Pids.get(avail.get(i));
+            names[i] = p.name + "  (" + p.group + ")";
+            on[i] = cur.contains(avail.get(i));
+        }
+        new AlertDialog.Builder(this).setTitle("Какие датчики показывать")
+                .setMultiChoiceItems(names, on, (d, i, v) -> on[i] = v)
+                .setPositiveButton("Готово", (d, w) -> {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < avail.size(); i++) {
+                        if (on[i]) sb.append(sb.length() > 0 ? "," : "").append(Integer.toHexString(avail.get(i)));
+                    }
+                    prefs().edit().putString("live_pids", sb.toString()).apply();
+                    screen++;
+                    refresh();
+                })
+                .setNegativeButton("Отмена", null).show();
+    }
 
-    private final Set<String> sessionAnomalies = new java.util.concurrent.CopyOnWriteArraySet<>();
-    private String lastScanText = "";
-
-    private void toggleLive() {
-        if (liveRunning) {
-            liveRunning = false;
+    private void liveScreen() {
+        LinearLayout c = page("Живые данные", "Датчики", this::choosePids);
+        final int s = screen;
+        if (supportedPids == null) {
+            c.addView(loadingCard("Узнаю, какие датчики есть у этой машины…"));
+            runTask(() -> {
+                List<Integer> sup = Pids.supported(obd);
+                AppLog.log("Поддерживаемые датчики: " + sup.size());
+                ui(() -> {
+                    supportedPids = sup;
+                    if (screen == s) refresh();
+                });
+            });
             return;
+        }
+        List<Integer> pids = chosenPids();
+        TextView anomaly = ui.text("", 13.5f, Ui.ORANGE, false);
+        LinearLayout anomalyCard = ui.card();
+        anomalyCard.addView(anomaly);
+        anomalyCard.setVisibility(View.GONE);
+        c.addView(anomalyCard);
+        TextView info = ui.text("Датчиков у машины: " + supportedPids.size() + " · показано: " + pids.size()
+                + ". Список меняется кнопкой «Датчики».", 12.5f, Ui.TEXT2, false);
+        info.setPadding(ui.dp(4), ui.dp(4), 0, ui.dp(8));
+        c.addView(info);
+        if (pids.isEmpty()) {
+            c.addView(ui.text("Машина не сообщила ни одного стандартного датчика или все выключены. Нажмите «Датчики».", 14f, Ui.TEXT2, false));
+            return;
+        }
+        Map<Integer, TextView> values = new HashMap<>();
+        Map<Integer, SparkView> sparks = new HashMap<>();
+        String group = "";
+        for (int pid : pids) {
+            Pids.Pid p = Pids.get(pid);
+            if (!p.group.equals(group)) {
+                group = p.group;
+                c.addView(ui.label(group));
+            }
+            LinearLayout card = ui.card();
+            LinearLayout row = ui.hbox();
+            LinearLayout left = ui.vbox();
+            left.addView(ui.text(p.name, 13f, Ui.TEXT2, false));
+            TextView v = ui.text("—", 22f, Ui.TEXT, true);
+            left.addView(v);
+            row.addView(left, Ui.weight(1));
+            SparkView sp = new SparkView(this);
+            sp.setColor(Ui.CYAN);
+            row.addView(sp, new LinearLayout.LayoutParams(ui.dp(110), ui.dp(40)));
+            card.addView(row);
+            LinearLayout.LayoutParams lp = Ui.match();
+            lp.bottomMargin = ui.dp(8);
+            c.addView(card, lp);
+            values.put(pid, v);
+            sparks.put(pid, sp);
         }
         liveRunning = true;
         sessionAnomalies.clear();
-        runOnUiThread(() -> btnLive.setText("Остановить"));
         worker.submit(() -> {
-            Set<Integer> unsupported = new HashSet<>();
             AnomalyDetector detector = new AnomalyDetector();
-            Set<String> prevWarn = new HashSet<>();
             boolean first = true;
             try {
-                while (liveRunning && obd != null) {
-                    StringBuilder data = new StringBuilder();
-                    java.util.Map<Integer, Double> vals = new java.util.HashMap<>();
+                while (liveRunning && screen == s && obd != null) {
+                    Map<Integer, Double> vals = new HashMap<>();
+                    StringBuilder text = new StringBuilder();
                     obd.logTraffic = first;
-                    for (int pid : ObdParser.LIVE_PIDS) {
-                        if (!liveRunning) break;
-                        if (unsupported.contains(pid)) continue;
-                        String raw = obd.send(String.format(Locale.ROOT, "01%02X", pid), 2000);
-                        List<Integer> d = ObdParser.findData(raw, 1, pid);
-                        String line = d == null ? null : ObdParser.describePid(pid, d);
-                        if (line == null) {
-                            if (first) unsupported.add(pid);
-                        } else {
-                            data.append(line).append("\n");
-                            Double v = ObdParser.value(pid, d);
-                            if (v != null) vals.put(pid, v);
-                        }
+                    for (int pid : pids) {
+                        if (!liveRunning || screen != s) break;
+                        List<Integer> d = ObdParser.findData(obd.send(String.format(Locale.ROOT, "01%02X", pid), 2000), 1, pid);
+                        Pids.Pid p = Pids.get(pid);
+                        Double v = p.value(d);
+                        if (v == null) continue;
+                        vals.put(pid, v);
+                        text.append(p.name).append(": ").append(p.format(v)).append("\n");
+                        final double fv = v;
+                        onScreen(s, () -> {
+                            values.get(pid).setText(p.format(fv));
+                            values.get(pid).setTextColor(!Double.isNaN(p.danger) && fv >= p.danger ? Ui.RED
+                                    : !Double.isNaN(p.warn) && fv >= p.warn ? Ui.ORANGE : Ui.TEXT);
+                            sparks.get(pid).add(fv);
+                        });
                     }
                     first = false;
-                    if (liveRunning) {
-                        List<String> warns = detector.update(vals, System.currentTimeMillis());
-                        StringBuilder sb = new StringBuilder("ЖИВЫЕ ДАННЫЕ (обновляются)\n\n");
-                        if (warns.isEmpty()) {
-                            sb.append("Аномалий не замечено.\n\n");
-                        } else {
-                            sb.append("⚠ ВОЗМОЖНЫЕ АНОМАЛИИ (признаки, а не диагноз):\n");
-                            for (String w : warns) {
-                                sb.append(" • ").append(w).append("\n");
-                                if (!prevWarn.contains(w)) AppLog.log("АНОМАЛИЯ: " + w);
-                                sessionAnomalies.add(w);
-                            }
-                            sb.append("\n");
-                        }
-                        prevWarn = new HashSet<>(warns);
-                        sb.append(data);
-                        lastLiveText = sb.toString();
-                        show(lastLiveText);
-                    }
+                    List<String> warns = detector.update(vals, System.currentTimeMillis());
+                    sessionAnomalies.addAll(warns);
+                    StringBuilder w = new StringBuilder();
+                    for (String x : warns) w.append("⚠ ").append(x).append("\n");
+                    String wt = w.toString().trim();
+                    onScreen(s, () -> {
+                        anomaly.setText(wt);
+                        anomalyCard.setVisibility(wt.isEmpty() ? View.GONE : View.VISIBLE);
+                    });
+                    lastLiveText = "ЖИВЫЕ ДАННЫЕ\n\n" + (wt.isEmpty() ? "" : wt + "\n\n") + text;
                 }
                 String stats = detector.statsText();
-                if (!stats.isEmpty()) {
-                    lastLiveText = lastLiveText + "\nСВОДКА ЗА СЕАНС (от … до):\n" + stats;
-                    show(lastLiveText);
-                }
+                if (!stats.isEmpty()) lastLiveText = lastLiveText + "\nСВОДКА ЗА СЕАНС:\n" + stats;
             } catch (IOException e) {
                 AppLog.logError("живые данные", e);
-                runOnUiThread(() -> setConnectedUi(false));
-                show("Связь потеряна: " + e.getMessage() + "\nПодключитесь заново.");
+                connected = false;
+                toast("Связь с адаптером потеряна. Подключитесь заново.");
             } finally {
                 if (obd != null) obd.logTraffic = true;
-                liveRunning = false;
-                runOnUiThread(() -> btnLive.setText("Живые данные"));
             }
         });
     }
 
-    // ---------- сканирование блоков ----------
+    // ============================== приборы ==============================
 
-    private void scanEcus() {
-        show("Сканирую блоки управления… Это может занять до минуты (на Toyota — до 5 минут, на старой шине K-line — до 30 минут, ход виден на экране). Двигатель лучше не заводить, зажигание включить.");
-        runTask(() -> {
-            if (lastVin.isEmpty()) {
-                lastVin = ObdParser.parseVin(obd.send("0902", 6000));
+    private void gaugesScreen() {
+        LinearLayout c = page("Приборы", null, null);
+        final int s = screen;
+        if (supportedPids == null) {
+            c.addView(loadingCard("Узнаю, какие датчики есть у этой машины…"));
+            runTask(() -> {
+                List<Integer> sup = Pids.supported(obd);
+                ui(() -> {
+                    supportedPids = sup;
+                    if (screen == s) refresh();
+                });
+            });
+            return;
+        }
+        int[] wish = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x42, 0x0B, 0x10, 0x5C, 0x0F};
+        List<Integer> pids = new ArrayList<>();
+        for (int p : wish) if (supportedPids.contains(p) && pids.size() < 6) pids.add(p);
+        if (pids.isEmpty()) {
+            c.addView(ui.text("Машина не сообщила датчиков для приборов.", 14f, Ui.TEXT2, false));
+            return;
+        }
+        Map<Integer, GaugeView> gauges = new HashMap<>();
+        LinearLayout row = null;
+        for (int i = 0; i < pids.size(); i++) {
+            Pids.Pid p = Pids.get(pids.get(i));
+            GaugeView g = new GaugeView(this);
+            g.setup(p.name, p.unit, p.min, p.max, p.warn, p.danger, p.decimals);
+            gauges.put(p.pid, g);
+            FrameLayout box = new FrameLayout(this);
+            box.setBackground(ui.rrStroke(Ui.SURFACE, Ui.STROKE, 18));
+            box.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
+            box.addView(g);
+            if (i % 2 == 0) {
+                row = ui.hbox();
+                LinearLayout.LayoutParams rp = Ui.match();
+                rp.bottomMargin = ui.dp(12);
+                c.addView(row, rp);
             }
-            Progress.listener = t -> show("Сканирую блоки управления. Двигатель не заводить, зажигание не выключать.\n\n" + t);
-            String r;
+            LinearLayout.LayoutParams bp = Ui.weight(1);
+            if (i % 2 == 0) bp.rightMargin = ui.dp(6); else bp.leftMargin = ui.dp(6);
+            row.addView(box, bp);
+        }
+        if (pids.size() % 2 == 1) row.addView(new View(this), Ui.weight(1));
+        liveRunning = true;
+        worker.submit(() -> {
+            boolean first = true;
             try {
-                r = EcuScanner.scan(obd, lastVin);
+                while (liveRunning && screen == s && obd != null) {
+                    obd.logTraffic = first;
+                    for (int pid : pids) {
+                        if (!liveRunning || screen != s) break;
+                        Double v = Pids.get(pid).value(ObdParser.findData(obd.send(String.format(Locale.ROOT, "01%02X", pid), 2000), 1, pid));
+                        if (v != null) gauges.get(pid).setValue(v);
+                    }
+                    first = false;
+                }
+            } catch (IOException e) {
+                AppLog.logError("приборы", e);
+                connected = false;
+                toast("Связь с адаптером потеряна. Подключитесь заново.");
             } finally {
-                Progress.listener = null;
+                if (obd != null) obd.logTraffic = true;
             }
-            lastScanText = r;
-            r = kmCorrectionText() + r;
-            AppLog.log("Скан блоков завершён");
-            show(r);
         });
     }
 
-    // ---------- отчёт ----------
+    // ============================== готовность ==============================
+
+    private void readinessScreen() {
+        LinearLayout c = page("Готовность систем", "Обновить", () -> { readiness = null; refresh(); });
+        final int s = screen;
+        if (readiness == null) {
+            c.addView(loadingCard("Читаю самопроверки двигателя…"));
+            runTask(() -> {
+                List<Integer> st = ObdParser.findData(obd.send("0101", 4000), 1, 0x01);
+                ObdParser.Readiness rd = ObdParser.readiness(st);
+                boolean mil = st != null && !st.isEmpty() && (st.get(0) & 0x80) != 0;
+                ui(() -> {
+                    readiness = rd != null ? rd : new ObdParser.Readiness();
+                    milOn = mil;
+                    if (screen == s) refresh();
+                });
+            });
+            return;
+        }
+        TextView expl = ui.text("Машина сама проверяет свои системы во время поездок. «Не готов» — проверка ещё не прошла: так бывает после стирания ошибок или снятия аккумулятора. Перед покупкой несколько «не готов» — повод спросить продавца.", 13f, Ui.TEXT2, false);
+        expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+        c.addView(expl);
+        if (readiness.lines.isEmpty()) {
+            c.addView(ui.text("Машина не ответила на запрос готовности.", 14f, Ui.TEXT2, false));
+            return;
+        }
+        LinearLayout card = ui.card();
+        for (String line : readiness.lines) {
+            int i = line.lastIndexOf(": ");
+            String name = i > 0 ? line.substring(0, i) : line;
+            String st = i > 0 ? line.substring(i + 2) : "";
+            boolean na = st.startsWith("не поддерж");
+            boolean ok = st.equals("готов");
+            card.addView(ui.kv(name, na ? "—" : ok ? "✓ готов" : "✗ не готов", na ? Ui.TEXT2 : ok ? Ui.GREEN : Ui.ORANGE));
+        }
+        c.addView(card);
+    }
+
+    // ============================== стоп-кадр ==============================
+
+    private void freezeScreen() {
+        LinearLayout c = page("Стоп-кадр", null, null);
+        final int s = screen;
+        LinearLayout load = loadingCard("Читаю данные, сохранённые в момент ошибки…");
+        c.addView(load);
+        runTask(() -> {
+            List<String[]> rows = new ArrayList<>();
+            String cause = "";
+            List<Integer> d = ObdParser.findData(obd.send("020200", 4000), 2, 0x02);
+            if (d != null && d.size() >= 3 && (d.get(1) != 0 || d.get(2) != 0)) cause = ObdParser.dtcCode(d.get(1), d.get(2));
+            int[] want = {0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x2F, 0x33, 0x42, 0x46, 0x5C, 0x1F};
+            for (int pid : want) {
+                List<Integer> r = ObdParser.findData(obd.send(String.format(Locale.ROOT, "02%02X00", pid), 2500), 2, pid);
+                if (r == null || r.size() < 2) continue;
+                Pids.Pid p = Pids.get(pid);
+                Double v = p.value(new ArrayList<>(r.subList(1, r.size())));
+                if (v != null) rows.add(new String[]{p.name, p.format(v)});
+            }
+            final String causeF = cause;
+            onScreen(s, () -> {
+                c.removeView(load);
+                if (rows.isEmpty() && causeF.isEmpty()) {
+                    LinearLayout e = ui.card();
+                    e.addView(ui.text("Стоп-кадра нет", 17f, Ui.TEXT, true));
+                    e.addView(ui.text("Машина сохраняет его, когда появляется ошибка. Нет ошибок — нет и стоп-кадра (или его стёрли вместе с ошибками).", 13.5f, Ui.TEXT2, false));
+                    c.addView(e);
+                    return;
+                }
+                if (!causeF.isEmpty()) {
+                    LinearLayout h = ui.card();
+                    h.addView(ui.text("Сохранён из-за ошибки " + causeF, 16f, Ui.ORANGE, true));
+                    h.addView(ui.text(DtcDatabase.describe(causeF), 13.5f, Ui.TEXT, false));
+                    c.addView(h);
+                }
+                c.addView(ui.label("Состояние двигателя в тот момент"));
+                LinearLayout card = ui.card();
+                for (String[] r : rows) card.addView(ui.kv(r[0], r[1], Ui.TEXT));
+                c.addView(card);
+            });
+        });
+    }
+
+    // ============================== о машине ==============================
+
+    private void infoScreen() {
+        LinearLayout c = page("О машине", null, null);
+        final int s = screen;
+        LinearLayout load = loadingCard("Читаю сведения из блока управления…");
+        c.addView(load);
+        runTask(() -> {
+            List<String[]> rows = new ArrayList<>();
+            String vin = ObdParser.parseVin(obd.send("0902", 6000));
+            if (VehicleCatalog.validVin(vin)) lastVin = vin;
+            rows.add(new String[]{"VIN", vin.isEmpty() ? "не отдаёт" : vin});
+            if (VehicleCatalog.validVin(vin)) {
+                String make = VehicleCatalog.makeFromVin(vin);
+                int year = VehicleCatalog.yearFromVin(vin);
+                if (!make.isEmpty()) rows.add(new String[]{"Марка (по VIN)", make});
+                if (year > 0) rows.add(new String[]{"Модельный год (по VIN)", String.valueOf(year)});
+            }
+            String ecu = ObdParser.asciiPayload(obd.send("090A", 4000), 9, 0x0A);
+            if (!ecu.isEmpty()) rows.add(new String[]{"Блок управления", ecu});
+            String cal = ObdParser.asciiPayload(obd.send("0904", 4000), 9, 0x04);
+            if (!cal.isEmpty()) rows.add(new String[]{"Номер прошивки (CALID)", cal});
+            List<Integer> cvn = ObdParser.findData(obd.send("0906", 4000), 9, 0x06);
+            if (cvn != null && !cvn.isEmpty()) {
+                StringBuilder h = new StringBuilder();
+                for (int b : cvn) h.append(String.format(Locale.ROOT, "%02X", b));
+                rows.add(new String[]{"Контрольная сумма (CVN)", h.toString()});
+            }
+            List<Integer> std = ObdParser.findData(obd.send("011C", 3000), 1, 0x1C);
+            if (std != null && !std.isEmpty()) rows.add(new String[]{"Стандарт", Pids.obdStandard(std.get(0))});
+            List<Integer> fuel = ObdParser.findData(obd.send("0151", 3000), 1, 0x51);
+            if (fuel != null && !fuel.isEmpty()) rows.add(new String[]{"Топливо", Pids.fuelType(fuel.get(0))});
+            rows.add(new String[]{"Протокол", protocol.isEmpty() ? "—" : protocol});
+            voltage = obd.send("ATRV", 1500).replace(">", "").trim();
+            rows.add(new String[]{"Напряжение (на разъёме)", voltage});
+            rows.add(new String[]{"Адаптер", obd.send("ATI", 1500).replace(">", "").trim()});
+            if (supportedPids != null) rows.add(new String[]{"Стандартных датчиков", String.valueOf(supportedPids.size())});
+            onScreen(s, () -> {
+                c.removeView(load);
+                LinearLayout card = ui.card();
+                for (String[] r : rows) card.addView(ui.kv(r[0], r[1], Ui.TEXT));
+                c.addView(card);
+                Garage.Car car = Garage.current(this);
+                if (car != null) {
+                    c.addView(ui.label("В гараже"));
+                    LinearLayout g = ui.card();
+                    g.addView(ui.kv("Машина", car.title(), Ui.TEXT));
+                    if (car.year > 0) g.addView(ui.kv("Год", String.valueOf(car.year), Ui.TEXT));
+                    if (!car.fuel.isEmpty()) g.addView(ui.kv("Топливо", car.fuel, Ui.TEXT));
+                    String note = car.vin.isEmpty() ? "" : ExtraStore.note(this, car.vin);
+                    if (!note.isEmpty()) g.addView(ui.kv("Заметка", note, Ui.TEXT));
+                    c.addView(g);
+                }
+            });
+        });
+    }
+
+    // ============================== блоки и пробег ==============================
+
+    private void scanScreen() {
+        LinearLayout c = page("Блоки и пробег", null, null);
+        final int s = screen;
+        TextView expl = ui.text("Опрос всех блоков управления: ошибки каждого блока и пробег, где он хранится. Только чтение. Двигатель не заводить, зажигание включить. На старых машинах (K-line) — до 30 минут.", 13f, Ui.TEXT2, false);
+        expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+        c.addView(expl);
+        LinearLayout res = ui.card();
+        TextView out = mono(lastScanText.isEmpty() ? "Ещё не запускался." : kmCorrectionText() + lastScanText);
+        res.addView(out);
+        c.addView(ui.button("▶  Начать опрос", Ui.PINK, true, () -> {
+            out.setText("Начинаю…");
+            runTask(() -> {
+                if (lastVin.isEmpty()) {
+                    String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                    if (VehicleCatalog.validVin(vin)) lastVin = vin;
+                }
+                Progress.listener = t -> onScreen(s, () -> out.setText("Идёт опрос. Двигатель не заводить, зажигание не выключать.\n\n" + t));
+                String r;
+                try {
+                    r = EcuScanner.scan(obd, lastVin);
+                } finally {
+                    Progress.listener = null;
+                }
+                lastScanText = r;
+                AppLog.log("Скан блоков завершён");
+                String shown = kmCorrectionText() + r;
+                onScreen(s, () -> out.setText(shown));
+            });
+        }));
+        c.addView(res, ui.matchTop(12));
+        c.addView(ui.button("🔧  Поправить пробег в отчёте", Ui.ORANGE, false, this::editKm), ui.matchTop(12));
+    }
+
+    // ============================== история ==============================
+
+    private void historyScreen() {
+        LinearLayout c = page("История", null, null);
+        List<HistoryStore.Entry> all = HistoryStore.readAll(getFilesDir());
+        if (all.isEmpty()) {
+            c.addView(ui.text("История пуста. Она появится после первой проверки ошибок.", 14f, Ui.TEXT2, false));
+            return;
+        }
+        int shown = 0;
+        for (int i = all.size() - 1; i >= 0 && shown < 50; i--, shown++) {
+            HistoryStore.Entry e = all.get(i);
+            int n = e.all().size();
+            Garage.Car car = Garage.byVin(this, e.vin);
+            String title = (car != null ? car.title() : e.vin.isEmpty() ? "Машина без VIN" : e.vin);
+            String sub = HistoryStore.date(e.time) + " · " + (n == 0 ? "ошибок нет" : "ошибок: " + n) + (e.mil ? " · лампа горела" : "");
+            String text = HistoryStore.describe(e);
+            c.addView(ui.listRow(n == 0 ? "✓" : "!", n == 0 ? Ui.GREEN : Ui.RED, title, sub, () -> showText("Проверка " + HistoryStore.date(e.time), text)));
+        }
+    }
+
+    private String textTitle = "", textBody = "";
+
+    private void showText(String title, String body) {
+        textTitle = title;
+        textBody = body;
+        go(this::textScreen);
+    }
+
+    private void textScreen() {
+        LinearLayout c = page(textTitle, null, null);
+        LinearLayout card = ui.card();
+        card.addView(mono(textBody));
+        c.addView(card);
+    }
+
+    // ============================== отчёт ==============================
 
     private String buildReportText() {
         StringBuilder sb = new StringBuilder();
         sb.append("ОТЧЁТ OBD\n");
         sb.append(new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(new Date())).append("\n");
+        Garage.Car car = Garage.current(this);
+        if (car != null) sb.append("Машина: ").append(car.title()).append(car.subtitle().isEmpty() ? "" : " (" + car.subtitle() + ")").append("\n");
         if (!lastVin.isEmpty()) {
             sb.append("VIN: ").append(lastVin).append("\n");
             String note = ExtraStore.note(this, lastVin);
             if (!note.isEmpty()) sb.append("Заметка: ").append(note).append("\n");
         }
-        sb.append("\n");
-        sb.append(kmCorrectionText());
+        sb.append("\n").append(kmCorrectionText());
         sb.append(lastDtcText.isEmpty() ? "Ошибки: ещё не читались\n\n" : lastDtcText + "\n");
         if (!sessionAnomalies.isEmpty()) {
             sb.append("ЗАМЕЧЕННЫЕ АНОМАЛИИ (признаки, а не диагноз):\n");
@@ -673,58 +1299,88 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private void toast(String msg) {
-        runOnUiThread(() -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show());
+    private void reportScreen() {
+        LinearLayout c = page("Отчёт", null, null);
+        String report = buildReportText();
+        LinearLayout btns = ui.hbox();
+        LinearLayout.LayoutParams p1 = Ui.weight(1);
+        p1.rightMargin = ui.dp(6);
+        btns.addView(ui.button("📤  Поделиться", Ui.PRIMARY, true, () -> {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_SUBJECT, "Отчёт OBD");
+            i.putExtra(Intent.EXTRA_TEXT, report);
+            startActivity(Intent.createChooser(i, "Отправить отчёт"));
+        }), p1);
+        LinearLayout.LayoutParams p2 = Ui.weight(1);
+        p2.leftMargin = ui.dp(6);
+        btns.addView(ui.button("✈️  В Telegram", Ui.CYAN, false, () -> {
+            if (ExtraStore.token(this).isEmpty()) {
+                telegramDialog();
+                return;
+            }
+            worker.submit(() -> {
+                String err = TelegramSender.send(ExtraStore.token(this), ExtraStore.chat(this), report);
+                toast(err == null ? "Отчёт отправлен в Telegram" : "В Telegram не отправилось: " + err);
+            });
+        }), p2);
+        c.addView(btns);
+        LinearLayout card = ui.card();
+        card.addView(mono(report));
+        c.addView(card, ui.matchTop(12));
     }
 
-    private void shareReport() {
-        Intent i = new Intent(Intent.ACTION_SEND);
-        i.setType("text/plain");
-        i.putExtra(Intent.EXTRA_SUBJECT, "Отчёт OBD");
-        i.putExtra(Intent.EXTRA_TEXT, buildReportText());
-        startActivity(Intent.createChooser(i, "Отправить отчёт"));
-    }
+    // ============================== настройки ==============================
 
-    private void sendReportNow() {
-        worker.submit(() -> {
-            String err = TelegramSender.send(ExtraStore.token(this), ExtraStore.chat(this), buildReportText());
-            toast(err == null ? "Отчёт отправлен в Telegram" : "В Telegram не отправилось: " + err);
-        });
+    private void settingsScreen() {
+        LinearLayout c = page("Настройки", null, null);
+        c.addView(ui.listRow("✈️", Ui.CYAN, "Telegram", ExtraStore.token(this).isEmpty() ? "Не настроен" : "Настроен"
+                + (ExtraStore.autoSend(this) ? " · отправка после каждой проверки" : ""), this::telegramDialog));
+        c.addView(ui.listRow("✏️", Ui.ORANGE, "Заметка к машине", lastVin.isEmpty() ? "Нужен VIN — подключитесь к машине" : lastVin, this::editNote));
+        c.addView(ui.listRow("🔧", Ui.ORANGE, "Поправить пробег в отчёте", "После «Блоки и пробег»", this::editKm));
+        c.addView(ui.listRow("📁", Ui.TEXT2, "Отправить журнал", "Если что-то не работает — пришлите его", this::shareLog));
+        c.addView(ui.listRow("🚗", Ui.PRIMARY, "Гараж", "Машины и выбор текущей", () -> go(this::garageScreen)));
+        if (connected) {
+            c.addView(ui.listRow("⏏", Ui.RED, "Отключить адаптер", deviceName, () -> {
+                liveRunning = false;
+                worker.submit(() -> {
+                    if (obd != null) obd.close();
+                    obd = null;
+                    connected = false;
+                    ui(this::refresh);
+                });
+            }));
+        }
+        TextView ver = ui.text("OBD Scanner " + BuildConfig.VERSION_NAME + "\nВсё только для чтения, кроме «Стереть ошибки». В машину ничего не записывается.", 12f, Ui.TEXT2, false);
+        ver.setPadding(ui.dp(4), ui.dp(16), 0, 0);
+        c.addView(ver);
     }
 
     private void telegramDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(8), dp(16), 0);
-        final android.widget.EditText tok = new android.widget.EditText(this);
+        LinearLayout box = ui.vbox();
+        box.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), 0);
+        EditText tok = new EditText(this);
         tok.setHint("Токен бота (из @BotFather)");
         tok.setText(ExtraStore.token(this));
-        final android.widget.EditText chat = new android.widget.EditText(this);
+        EditText chat = new EditText(this);
         chat.setHint("Номер чата (chat_id)");
         chat.setText(ExtraStore.chat(this));
-        final android.widget.CheckBox auto = new android.widget.CheckBox(this);
+        android.widget.CheckBox auto = new android.widget.CheckBox(this);
         auto.setText("Отправлять после каждой проверки ошибок");
         auto.setChecked(ExtraStore.autoSend(this));
         box.addView(tok);
         box.addView(chat);
         box.addView(auto);
-        new AlertDialog.Builder(this)
-                .setTitle("Telegram")
-                .setView(box)
-                .setPositiveButton("Сохранить", (d, w) -> ExtraStore.saveTelegram(this,
-                        tok.getText().toString().trim(), chat.getText().toString().trim(), auto.isChecked()))
-                .setNeutralButton("Отправить отчёт", (d, w) -> {
-                    ExtraStore.saveTelegram(this, tok.getText().toString().trim(),
-                            chat.getText().toString().trim(), auto.isChecked());
-                    sendReportNow();
+        new AlertDialog.Builder(this).setTitle("Telegram").setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    ExtraStore.saveTelegram(this, tok.getText().toString().trim(), chat.getText().toString().trim(), auto.isChecked());
+                    refresh();
                 })
-                .setNegativeButton("Отмена", null)
-                .show();
+                .setNegativeButton("Отмена", null).show();
     }
 
-    // ---------- поправка пробега ----------
+    // ============================== пробег, заметки, журнал ==============================
 
-    /** Строка о поправке пробега для отчёта (пусто, если поправки нет). */
     private String kmCorrectionText() {
         if (lastVin.isEmpty() || EcuScanner.lastClusterKm <= 0) return "";
         long off = ExtraStore.kmOffset(this, lastVin);
@@ -735,81 +1391,53 @@ public class MainActivity extends Activity {
 
     private void editKm() {
         if (lastVin.isEmpty()) {
-            show("Сначала нажмите «Прочитать ошибки» — там считывается VIN машины.");
+            toast("Сначала подключитесь к машине — нужен её VIN.");
             return;
         }
         final long raw = EcuScanner.lastClusterKm;
         if (raw <= 0) {
-            show("Сначала нажмите «Блоки и пробег» — приложению нужно прочитать пробег с приборки.");
+            toast("Сначала запустите «Блоки и пробег» — нужно прочитать пробег с приборки.");
             return;
         }
         long off = ExtraStore.kmOffset(this, lastVin);
-        final EditText et = new EditText(this);
+        EditText et = new EditText(this);
         et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED);
         et.setText(String.valueOf(raw + off));
-        et.setHint("Настоящий пробег, км");
-        new AlertDialog.Builder(this)
-                .setTitle("Поправить пробег")
-                .setMessage("Приборка показывает: " + raw + " км.\n"
-                        + "Введи настоящий пробег. Поправка запомнится для этой машины и попадёт в отчёт. "
-                        + "Можно ввести как больше, так и меньше.")
+        new AlertDialog.Builder(this).setTitle("Поправить пробег в отчёте")
+                .setMessage("Приборка показывает: " + raw + " км.\nВведите настоящий пробег — он попадёт только в отчёт этого приложения, в машину ничего не записывается.")
                 .setView(et)
                 .setPositiveButton("Сохранить", (d, w) -> {
                     try {
                         long real = Long.parseLong(et.getText().toString().trim());
                         ExtraStore.setKmOffset(this, lastVin, real - raw);
-                        toast("Пробег сохранён: " + real + " км");
-                        refreshKmLine();
+                        toast("Сохранено: " + real + " км");
+                        refresh();
                     } catch (NumberFormatException e) {
-                        toast("Введи число, например 259516");
+                        toast("Введите число, например 259516");
                     }
                 })
                 .setNeutralButton("Сбросить", (d, w) -> {
                     ExtraStore.setKmOffset(this, lastVin, 0L);
-                    toast("Поправка сброшена");
-                    refreshKmLine();
+                    refresh();
                 })
-                .setNegativeButton("Отмена", null)
-                .show();
+                .setNegativeButton("Отмена", null).show();
     }
-
-    // ---------- заметки ----------
 
     private void editNote() {
         if (lastVin.isEmpty()) {
-            show("Сначала нажмите «Прочитать ошибки» — там считывается VIN машины.");
+            toast("Сначала подключитесь к машине — заметка привязывается к VIN.");
             return;
         }
-        final android.widget.EditText et = new android.widget.EditText(this);
+        EditText et = new EditText(this);
         et.setText(ExtraStore.note(this, lastVin));
         et.setHint("Например: царапина на двери, новый аккумулятор, сервис 12.11");
         et.setMinLines(3);
-        new AlertDialog.Builder(this)
-                .setTitle("Заметка к машине " + lastVin)
-                .setView(et)
+        new AlertDialog.Builder(this).setTitle("Заметка к машине").setView(et)
                 .setPositiveButton("Сохранить", (d, w) -> {
                     ExtraStore.saveNote(this, lastVin, et.getText().toString().trim());
                     toast("Заметка сохранена. Она попадёт в отчёт.");
                 })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    // ---------- история и журнал ----------
-
-    private void showHistory() {
-        liveRunning = false;
-        List<HistoryStore.Entry> all = HistoryStore.readAll(getFilesDir());
-        if (all.isEmpty()) {
-            show("История пуста. Она появится после первой проверки ошибок.");
-            return;
-        }
-        StringBuilder sb = new StringBuilder("ИСТОРИЯ ПРОВЕРОК (новые сверху)\n\n");
-        int shown = 0;
-        for (int i = all.size() - 1; i >= 0 && shown < 30; i--, shown++) {
-            sb.append(HistoryStore.describe(all.get(i))).append("\n");
-        }
-        show(sb.toString());
+                .setNegativeButton("Отмена", null).show();
     }
 
     private void shareLog() {
