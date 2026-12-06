@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private ObdParser.Readiness readiness = null;
     private String dtcExtra = "";
     private long dtcTime = 0;
+    private List<AllModules.Module> modules = null;   // 3.1: ошибки всех блоков (CAN)
 
     // экраны: стек для кнопки «Назад»; номер экрана — фоновые задачи не трогают чужой экран
     private final Deque<Runnable> stack = new ArrayDeque<>();
@@ -224,6 +225,13 @@ public class MainActivity extends Activity {
         top.addView(tx, Ui.weight(1));
         top.addView(ui.text("›", 24f, Ui.TEXT2, false));
         carCard.addView(top);
+        if (car != null) {
+            TextView sup = ui.chip("Что поддерживается ›", Ui.GREEN);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
+            sp.topMargin = ui.dp(10);
+            sup.setOnClickListener(v -> showSupport(car));
+            carCard.addView(sup, sp);
+        }
         carCard.setOnClickListener(v -> go(this::garageScreen));
         c.addView(carCard);
 
@@ -283,11 +291,13 @@ public class MainActivity extends Activity {
 
         c.addView(ui.label("Расширенное"));
         c.addView(ui.pair(
-                ui.tile("🛞", "Блоки и пробег", "Все блоки управления, поиск пробега", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); }),
-                ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen))));
+                ui.tile("🧩", "Все блоки", "Ошибки ABS, подушек, кузова и др. — и их стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); }),
+                ui.tile("🛞", "Блоки и пробег", "Пробег в блоках, проверка скрутки", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); })));
         c.addView(ui.pair(
-                ui.tile("📤", "Отчёт", "Отправить или переслать отчёт", Ui.GREEN, () -> go(this::reportScreen)),
-                ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen))));
+                ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen)),
+                ui.tile("📤", "Отчёт", "Отправить или переслать отчёт", Ui.GREEN, () -> go(this::reportScreen))));
+        c.addView(ui.pair(
+                ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen)), null));
 
         TextView ver = ui.text("Версия " + BuildConfig.VERSION_NAME + " · MK Media", 11.5f, Ui.TEXT2, false);
         ver.setGravity(Gravity.CENTER);
@@ -376,6 +386,7 @@ public class MainActivity extends Activity {
         dtcStored = dtcPending = dtcPermanent = null;
         readiness = null;
         lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
+        modules = null;
         sessionAnomalies.clear();
         EcuScanner.lastClusterKm = -1; // пробег прошлой машины не должен попасть к новой
         deviceName = dev.getName() != null ? dev.getName() : dev.getAddress();
@@ -644,6 +655,7 @@ public class MainActivity extends Activity {
                 while (stack.size() > 1) stack.pop();
                 screen++;
                 refresh();
+                showSupport(editCar);
             }));
         }
     }
@@ -1238,6 +1250,132 @@ public class MainActivity extends Activity {
         c.addView(ui.button("🔧  Поправить пробег в отчёте", Ui.ORANGE, false, this::editKm), ui.matchTop(12));
     }
 
+    // ============================== что поддерживается ==============================
+
+    private void showSupport(Garage.Car car) {
+        StringBuilder sb = new StringBuilder();
+        for (String l : VehicleCatalog.support(car.make, car.year, car.fuel)) sb.append(l).append("\n\n");
+        new AlertDialog.Builder(this).setTitle("Что умеет приложение с " + car.title() + (car.year > 0 ? " " + car.year : ""))
+                .setMessage(sb.toString().trim()).setPositiveButton("Понятно", null).show();
+    }
+
+    // ============================== все блоки (CAN) ==============================
+
+    private void allModulesScreen() {
+        LinearLayout c = page("Все блоки", modules != null ? "Обновить" : null, () -> { modules = null; refresh(); });
+        final int s = screen;
+        if (obd != null && !obd.can) {
+            LinearLayout e = ui.card();
+            e.addView(ui.text("У этой машины старая шина K-line", 16f, Ui.TEXT, true));
+            e.addView(ui.text("Опрос всех блоков по CAN ей не подходит. Ошибки двигателя — в «Ошибки», остальные блоки и пробег — в «Блоки и пробег».", 13.5f, Ui.TEXT2, false));
+            c.addView(e);
+            return;
+        }
+        if (modules == null) {
+            TextView expl = ui.text("Приложение найдёт все блоки управления на шине CAN и прочитает ошибки каждого: ABS, подушки, кузов, климат, приборка и т.д. Работает на большинстве машин примерно с 2008 года. Только чтение. Займёт 1–3 минуты; зажигание включено.", 13.5f, Ui.TEXT2, false);
+            expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+            c.addView(expl);
+            LinearLayout prog = ui.card();
+            TextView pt = mono("");
+            prog.addView(pt);
+            prog.setVisibility(View.GONE);
+            TextView start = ui.button("▶  Найти блоки и прочитать ошибки", Ui.RED, true, () -> {});
+            start.setOnClickListener(v -> {
+                start.setVisibility(View.GONE);
+                prog.setVisibility(View.VISIBLE);
+                pt.setText("Начинаю…");
+                runTask(() -> {
+                    if (lastVin.isEmpty()) {
+                        String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                        if (VehicleCatalog.validVin(vin)) lastVin = vin;
+                    }
+                    Garage.Car car = Garage.current(this);
+                    boolean vag = EcuScanner.maybeVag(lastVin) || (car != null && car.make.matches("Volkswagen|Audi|Skoda|Seat|Cupra"));
+                    Progress.listener = t -> onScreen(s, () -> pt.setText(t));
+                    List<AllModules.Module> res;
+                    try {
+                        res = AllModules.scan(obd, vag);
+                    } finally {
+                        Progress.listener = null;
+                    }
+                    ui(() -> {
+                        modules = res;
+                        if (screen == s) refresh();
+                    });
+                });
+            });
+            c.addView(start);
+            c.addView(prog, ui.matchTop(12));
+            return;
+        }
+        int total = 0;
+        for (AllModules.Module m : modules) total += m.faults.size();
+        LinearLayout sum = ui.card();
+        LinearLayout r = ui.hbox();
+        r.addView(ui.badge(total == 0 ? "✓" : "!", total == 0 ? Ui.GREEN : Ui.RED, 52));
+        LinearLayout tx = ui.vbox();
+        tx.setPadding(ui.dp(14), 0, 0, 0);
+        tx.addView(ui.text(modules.isEmpty() ? "Блоки не ответили" : total == 0 ? "Ошибок нет" : "Ошибок: " + total, 19f, Ui.TEXT, true));
+        tx.addView(ui.text("Блоков найдено: " + modules.size(), 12.5f, Ui.TEXT2, false));
+        r.addView(tx, Ui.weight(1));
+        sum.addView(r);
+        if (modules.isEmpty()) {
+            TextView w = ui.text("На шине CAN не ответил ни один блок. Возможно, у машины нет CAN или доступ к блокам закрыт шлюзом. Журнал сохранён.", 13f, Ui.TEXT2, false);
+            w.setPadding(0, ui.dp(8), 0, 0);
+            sum.addView(w);
+        }
+        c.addView(sum);
+        if (total > 0) {
+            c.addView(ui.button("🗑  Стереть ошибки во всех блоках", Ui.RED, true, () -> confirmClearModules(new ArrayList<>(modules))), ui.matchTop(12));
+        }
+        for (AllModules.Module m : modules) {
+            c.addView(ui.label(m.title() + " · " + m.id()));
+            LinearLayout card = ui.card();
+            if (m.faults.isEmpty()) {
+                card.addView(ui.text(m.refused ? "Блок не дал прочитать ошибки" : "✓ Ошибок нет", 14f, m.refused ? Ui.TEXT2 : Ui.GREEN, false));
+            } else {
+                for (AllModules.Fault f : m.faults) {
+                    LinearLayout fr = ui.hbox();
+                    fr.addView(ui.text(f.code, 15f, Ui.ORANGE, true), Ui.weight(1));
+                    fr.addView(ui.chip(f.state, f.state.equals("активна") ? Ui.RED : Ui.ORANGE));
+                    card.addView(fr);
+                    TextView d = ui.text(DtcDatabase.describe(f.code.substring(0, 5)), 13f, Ui.TEXT2, false);
+                    d.setPadding(0, ui.dp(2), 0, ui.dp(8));
+                    card.addView(d);
+                }
+                List<AllModules.Module> one = new ArrayList<>();
+                one.add(m);
+                card.addView(ui.button("Стереть ошибки этого блока", Ui.RED, false, () -> confirmClearModules(one)));
+            }
+            c.addView(card);
+        }
+    }
+
+    private void confirmClearModules(List<AllModules.Module> list) {
+        new AlertDialog.Builder(this).setTitle("Стереть ошибки?")
+                .setMessage("Будут стёрты ошибки " + (list.size() == 1 ? "блока «" + list.get(0).title() + "»" : "всех блоков (" + list.size() + ")")
+                        + ". Перед покупкой машины сначала сохраните отчёт. Если неисправность осталась — ошибка вернётся.\n\nДвигатель заглушен, зажигание включено.")
+                .setPositiveButton("Стереть", (d, w) -> runTask(() -> {
+                    StringBuilder res = new StringBuilder();
+                    int ok = 0;
+                    for (AllModules.Module m : list) {
+                        if (m.faults.isEmpty()) continue;
+                        String why = AllModules.clear(obd, m);
+                        if (why == null) ok++;
+                        else res.append(m.title()).append(": ").append(why).append("\n");
+                    }
+                    final String fail = res.toString().trim();
+                    final int okF = ok;
+                    ui(() -> {
+                        new AlertDialog.Builder(this).setTitle(fail.isEmpty() ? "Готово" : "Стёрто не везде")
+                                .setMessage("Стёрто блоков: " + okF + (fail.isEmpty() ? "" : "\n\nНе стёрлось:\n" + fail)
+                                        + "\n\nНажмите «Обновить», чтобы проверить заново.")
+                                .setPositiveButton("Понятно", null).show();
+                    });
+                }))
+                .setNegativeButton("Отмена", null).show();
+    }
+
     // ============================== история ==============================
 
     private void historyScreen() {
@@ -1296,6 +1434,7 @@ public class MainActivity extends Activity {
         }
         if (!lastLiveText.isEmpty()) sb.append(lastLiveText).append("\n");
         if (!lastScanText.isEmpty()) sb.append(lastScanText);
+        if (modules != null) sb.append("\n").append(AllModules.report(modules));
         return sb.toString();
     }
 

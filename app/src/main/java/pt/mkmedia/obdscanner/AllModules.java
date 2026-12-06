@@ -1,0 +1,223 @@
+package pt.mkmedia.obdscanner;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 3.1: ошибки ВСЕХ блоков для любой марки на шине CAN (11 бит, ~2008+). Перебор диагностических адресов 700–7F7
+ * (ответ = запрос + 8 — так у большинства марок: Ford, GM, Toyota/Lexus, Hyundai/Kia, Mazda, Honda, Nissan и др.),
+ * у VAG ещё их адреса (ответ = запрос + 6A). У каждого ответившего блока — ошибки службой UDS 19 02 FF, если блок её
+ * не знает — KWP2000 18 00 FF 00. Название блока — из него самого (22 F197), если отдаёт. Стирание — только по
+ * нажатию (UDS 14 FF FF FF, KWP 14 FF 00). Всё остальное — только чтение.
+ */
+final class AllModules {
+    private AllModules() {}
+
+    static final class Fault {
+        final String code, state;
+
+        Fault(String code, String state) {
+            this.code = code;
+            this.state = state;
+        }
+    }
+
+    static final class Module {
+        final int tx, rx;
+        String name = "";
+        boolean kwp;
+        boolean refused;
+        final List<Fault> faults = new ArrayList<>();
+
+        Module(int tx, int rx) {
+            this.tx = tx;
+            this.rx = rx;
+        }
+
+        String id() {
+            return String.format(Locale.ROOT, "%03X", tx);
+        }
+
+        String title() {
+            String known = knownName(tx, rx);
+            if (!name.isEmpty()) return name + (known.isEmpty() ? "" : " (" + known + ")");
+            return known.isEmpty() ? "Блок " + id() : known;
+        }
+    }
+
+    /** Названия только там, где адрес одинаков у всех: двигатель и коробка по стандарту ISO 15765-4. */
+    private static String knownName(int tx, int rx) {
+        if (tx == 0x7E0) return "двигатель";
+        if (tx == 0x7E1) return "коробка передач";
+        if (rx - tx == 0x6A) {
+            switch (tx) {
+                case 0x713: return "VAG: ABS";
+                case 0x70E: return "VAG: центральная электроника";
+                case 0x715: return "VAG: подушки";
+                case 0x712: return "VAG: руль";
+                case 0x714: return "VAG: приборка";
+                case 0x710: return "VAG: шлюз";
+                default: return "";
+            }
+        }
+        return "";
+    }
+
+    private static void select(ObdConnection obd, int tx, int rx) throws IOException {
+        String t = String.format(Locale.ROOT, "%03X", tx);
+        obd.send("ATSH " + t, 1000);
+        obd.send("ATCRA " + String.format(Locale.ROOT, "%03X", rx), 1000);
+        obd.send("ATFCSH " + t, 1000);
+    }
+
+    private static void prepare(ObdConnection obd) throws IOException {
+        obd.send("ATH0", 1500);
+        obd.send("ATCAF1", 1000);
+        obd.send("ATAT 1", 1000);
+        obd.send("ATFCSD 30 00 00", 1000);
+        obd.send("ATFCSM 1", 1000);
+    }
+
+    private static void restore(ObdConnection obd) {
+        try {
+            obd.send("ATFCSM 0", 500);
+            obd.send("ATST 32", 500);
+            obd.send("ATAR", 1500);
+            obd.send("ATSH 7DF", 1500);
+            obd.send("ATH0", 1500);
+        } catch (IOException e) {
+            AppLog.log("Все блоки: не удалось вернуть адаптер в обычный режим: " + e.getMessage());
+        }
+    }
+
+    /** Найти блоки и прочитать их ошибки. Только чтение. */
+    static List<Module> scan(ObdConnection obd, boolean vag) throws IOException {
+        List<int[]> pairs = new ArrayList<>();
+        for (int tx = 0x700; tx <= 0x7F7; tx++) {
+            if (tx == 0x7DF || (tx >= 0x7E8 && tx <= 0x7EF)) continue; // общий запрос и ответы двигателя/коробки
+            pairs.add(new int[]{tx, tx + 8});
+        }
+        if (vag) {
+            for (int tx : new int[]{0x713, 0x70E, 0x715, 0x712, 0x714, 0x710}) pairs.add(new int[]{tx, tx + 0x6A});
+        }
+        List<Module> found = new ArrayList<>();
+        boolean prevLog = obd.logTraffic;
+        AppLog.log("Все блоки: начинаю поиск, адресов " + pairs.size());
+        try {
+            obd.logTraffic = false;
+            prepare(obd);
+            obd.send("ATST 19", 1000); // ~100 мс — для поиска
+            for (int i = 0; i < pairs.size(); i++) {
+                int[] p = pairs.get(i);
+                Progress.set("Ищу блоки управления", i + 1, pairs.size());
+                select(obd, p[0], p[1]);
+                List<Integer> r = EcuScanner.udsRequest(obd, "3E00", 600);
+                if (r == null) continue;
+                Module m = new Module(p[0], p[1]);
+                found.add(m);
+                AppLog.log(String.format(Locale.ROOT, "Все блоки: %03X отвечает (%s)", p[0], hex(r)));
+            }
+            obd.send("ATST 96", 1000); // ~600 мс — для чтения ошибок (длинные ответы)
+            for (int i = 0; i < found.size(); i++) {
+                Module m = found.get(i);
+                Progress.set("Читаю ошибки блоков", i + 1, found.size());
+                select(obd, m.tx, m.rx);
+                List<Integer> nm = EcuScanner.udsRequest(obd, "22F197", 3000);
+                if (nm != null && nm.size() > 3 && nm.get(0) == 0x62) m.name = ascii(nm, 3);
+                readFaults(obd, m);
+                AppLog.log("Все блоки: " + m.id() + " «" + m.title() + "» ошибок " + m.faults.size() + (m.kwp ? " (KWP)" : ""));
+            }
+        } finally {
+            obd.logTraffic = prevLog;
+            restore(obd);
+        }
+        return found;
+    }
+
+    private static void readFaults(ObdConnection obd, Module m) throws IOException {
+        List<Integer> r = EcuScanner.udsRequest(obd, "1902FF", 4000);
+        if (r != null && r.size() >= 3 && r.get(0) == 0x59) {
+            for (int i = 3; i + 3 < r.size(); i += 4) {
+                int a = r.get(i), b = r.get(i + 1), c = r.get(i + 2), st = r.get(i + 3);
+                if ((a == 0 && b == 0 && c == 0) || (st & 0x0D) == 0) continue; // «не проверялось» — не ошибка
+                String state = (st & 0x01) != 0 ? "активна" : (st & 0x08) != 0 ? "в памяти" : "ожидает";
+                m.faults.add(new Fault(ObdParser.dtcCode(a, b) + String.format(Locale.ROOT, "-%02X", c), state));
+            }
+            return;
+        }
+        // KWP2000: 18 00 FF 00 → 58 <число> (2 байта кода + статус)…
+        List<Integer> k = EcuScanner.udsRequest(obd, "1800FF00", 4000);
+        if (k != null && k.size() >= 2 && k.get(0) == 0x58) {
+            m.kwp = true;
+            for (int i = 2; i + 2 < k.size(); i += 3) {   // запись: 2 байта кода + статус
+                int a = k.get(i), b = k.get(i + 1);
+                if (a == 0 && b == 0) continue;
+                m.faults.add(new Fault(ObdParser.dtcCode(a, b), "в памяти"));
+            }
+            return;
+        }
+        if (r != null && r.size() >= 3 && r.get(0) == 0x7F) m.refused = true;
+    }
+
+    /** Стереть ошибки блока. Возвращает null при успехе или причину. */
+    static String clear(ObdConnection obd, Module m) throws IOException {
+        try {
+            prepare(obd);
+            obd.send("ATST 96", 1000);
+            select(obd, m.tx, m.rx);
+            AppLog.log("Все блоки: стираю ошибки блока " + m.id());
+            List<Integer> r = EcuScanner.udsRequest(obd, m.kwp ? "14FF00" : "14FFFFFF", 6000);
+            if (r != null && !r.isEmpty() && r.get(0) == 0x54) return null;
+            if (r != null && r.size() >= 3 && r.get(0) == 0x7F && (r.get(2) == 0x7F || r.get(2) == 0x22 || r.get(2) == 0x7E)) {
+                // блок хочет расширенный сеанс — просим его и пробуем ещё раз
+                EcuScanner.udsRequest(obd, m.kwp ? "1081" : "1003", 3000);
+                r = EcuScanner.udsRequest(obd, m.kwp ? "14FF00" : "14FFFFFF", 6000);
+                EcuScanner.udsRequest(obd, m.kwp ? "1081" : "1001", 3000);
+                if (r != null && !r.isEmpty() && r.get(0) == 0x54) return null;
+            }
+            String why = r == null ? "блок не ответил"
+                    : r.size() >= 3 && r.get(0) == 0x7F ? String.format(Locale.ROOT, "блок отказал (код %02X)", r.get(2)) : "непонятный ответ " + hex(r);
+            AppLog.log("Все блоки: " + m.id() + " не стёр: " + why);
+            return why;
+        } finally {
+            restore(obd);
+        }
+    }
+
+    private static String ascii(List<Integer> r, int from) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < r.size(); i++) {
+            int b = r.get(i);
+            if (b >= 0x20 && b < 0x7F) sb.append((char) b);
+        }
+        return sb.toString().trim();
+    }
+
+    private static String hex(List<Integer> r) {
+        StringBuilder s = new StringBuilder();
+        for (int b : r) s.append(String.format(Locale.ROOT, "%02X ", b));
+        return s.toString().trim();
+    }
+
+    /** Текст для отчёта. */
+    static String report(List<Module> mods) {
+        StringBuilder sb = new StringBuilder("ОШИБКИ ВСЕХ БЛОКОВ\n\n");
+        int total = 0;
+        for (Module m : mods) {
+            sb.append(m.title()).append(" [").append(m.id()).append("]: ");
+            if (m.faults.isEmpty()) sb.append(m.refused ? "чтение ошибок не дал\n" : "ошибок нет\n");
+            else {
+                sb.append("ошибок ").append(m.faults.size()).append("\n");
+                for (Fault f : m.faults) {
+                    sb.append("  ").append(f.code).append(" (").append(f.state).append(") — ")
+                            .append(DtcDatabase.describe(f.code.substring(0, 5))).append("\n");
+                }
+                total += m.faults.size();
+            }
+        }
+        sb.append("\nВсего блоков: ").append(mods.size()).append(", ошибок: ").append(total).append("\n");
+        return sb.toString();
+    }
+}
