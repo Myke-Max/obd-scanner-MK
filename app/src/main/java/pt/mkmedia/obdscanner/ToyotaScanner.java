@@ -34,6 +34,7 @@ public final class ToyotaScanner {
 
     public static String scan(ObdConnection obd) {
         StringBuilder sb = new StringBuilder("ПОИСК ПРОБЕГА В БЛОКАХ TOYOTA (только чтение)\n\n");
+        near.clear();
         List<String> responders = new ArrayList<>();
         // значение → где встретилось («7C0 21 01, байт 5»)
         Map<Long, List<String>> found = new LinkedHashMap<>();
@@ -134,8 +135,55 @@ public final class ToyotaScanner {
                     found.computeIfAbsent(v, k -> new ArrayList<>()).add(where + ", байт " + (i - width));
                 }
             }
+            nearKm(r, 1 + width, where);
         }
         return ok;
+    }
+
+    // По документам владельца пробег Auris около 270 тыс. км. Любое число в ответе блока, которое
+    // в какой-нибудь записи попадает в 150–450 тыс., выписывается отдельно — его легко сверить.
+    private static final long NEAR_MIN = 150000, NEAR_MAX = 450000;
+    private static final List<String> near = new ArrayList<>();
+
+    /** Ищет в ответе числа 150–450 тыс. в разных записях: 3 и 4 байта прямо и обратно, BCD. */
+    private static void nearKm(List<Integer> r, int start, String where) {
+        for (int i = start; i < r.size(); i++) {
+            int left = r.size() - i;
+            if (left >= 3) {
+                long be = ((long) r.get(i) << 16) | (r.get(i + 1) << 8) | r.get(i + 2);
+                long le = ((long) r.get(i + 2) << 16) | (r.get(i + 1) << 8) | r.get(i);
+                nearAdd(be, where, i - start, "3 байта");
+                nearAdd(le, where, i - start, "3 байта обратно");
+                nearAdd(bcd(r, i, 3), where, i - start, "BCD 3 байта");
+            }
+            if (left >= 4) {
+                long be = ((long) r.get(i) << 24) | ((long) r.get(i + 1) << 16) | (r.get(i + 2) << 8) | r.get(i + 3);
+                long le = ((long) r.get(i + 3) << 24) | ((long) r.get(i + 2) << 16) | (r.get(i + 1) << 8) | r.get(i);
+                nearAdd(be, where, i - start, "4 байта");
+                nearAdd(le, where, i - start, "4 байта обратно");
+                nearAdd(be / 10, where, i - start, "4 байта /10");
+                nearAdd(bcd(r, i, 4) / 10, where, i - start, "BCD 4 байта /10");
+            }
+        }
+    }
+
+    private static void nearAdd(long v, String where, int pos, String how) {
+        if (v < NEAR_MIN || v > NEAR_MAX) return;
+        String s = v + " км — " + where + ", байт " + pos + " (" + how + ")";
+        if (near.contains(s)) return;
+        near.add(s);
+        AppLog.log("Toyota: ВОЗМОЖНО ПРОБЕГ " + s);
+    }
+
+    /** n байт как десятичные цифры (27 01 23 → 270123). -1, если это не BCD. */
+    private static long bcd(List<Integer> r, int i, int n) {
+        long v = 0;
+        for (int k = 0; k < n; k++) {
+            int b = r.get(i + k);
+            if ((b >> 4) > 9 || (b & 0x0F) > 9) return -1;
+            v = v * 100 + (b >> 4) * 10 + (b & 0x0F);
+        }
+        return v;
     }
 
     /** Итог: одно и то же число в разных блоках — самый вероятный пробег. */
@@ -155,19 +203,31 @@ public final class ToyotaScanner {
         } else {
             sb.append("Одинакового пробега в разных блоках не нашёл.\n");
         }
+        if (!near.isEmpty()) {
+            sb.append("\nЧИСЛА 150–450 тыс. (по документам пробег ~270 тыс.):\n");
+            for (int i = 0; i < near.size() && i < 40; i++) sb.append("  ").append(near.get(i)).append("\n");
+            if (near.size() > 40) sb.append("  … и ещё ").append(near.size() - 40).append(" — в журнале\n");
+        }
         sb.append("\nВсе ответы блоков записаны в журнал (он сам уходит на компьютер; если нет — «Отправить журнал»).\n\n");
         return sb.toString();
     }
 
     // ===================== K-line (ISO 9141 / ISO 14230) =====================
     // У Toyota для Европы до ~2009 года диагностика идёт по K-line (Auris 2008 1.4D: «ISO 9141-2»).
-    // Адресов блоков в открытых источниках нет, поэтому опрос: быстрое подключение (ISO 14230, ATFI)
-    // к каждому адресу 01–FE, кто ответил — у того чтение «21 01…21 FF». Только чтение.
+    // Опрос в четыре прохода (только чтение):
+    //  1) двигатель на своём протоколе ISO 9141: номера 01 00–FF (у Toyota в 01 80–EF свои данные,
+    //     у дизеля — рампа, форсунки и т. п.) и 21 00–FF; адрес прибора F0, как у дилерской программы;
+    //  2) быстрое подключение 10400 бод к адресам 01–EF с адресом прибора F1 (так ответили 10, 1F, 58);
+    //  3) то же с адресом прибора F0;
+    //  4) подключение 9600 бод с «пробуждением» 35/15 мс и адресом F0 — так у Toyota тех лет
+    //     отвечают ABS и подушки (справочник по Corolla E11: «81 29 F0 81», «81 58 F0 81»);
+    //     приборка, вероятно, так же. У адаптера OBDLink для этого команда STIFI.
+    // У каждого ответившего блока — чтение 21 xx, 1A xx и 22 xxxx.
 
     public static String scanKline(ObdConnection obd) {
         StringBuilder sb = new StringBuilder("ПОИСК ПРОБЕГА В БЛОКАХ (шина K-line, только чтение)\n\n");
-        List<Integer> responders = new ArrayList<>();
         Map<Long, List<String>> found = new LinkedHashMap<>();
+        near.clear();
         int answers = 0;
         boolean prevLog = obd.logTraffic;
         String proto = "";
@@ -177,40 +237,31 @@ public final class ToyotaScanner {
             AppLog.log("K-line: протокол до опроса " + proto);
             obd.logTraffic = false;
             obd.send("ATH0", 1500);
-            obd.send("ATSP5", 1500);   // ISO 14230, быстрое подключение
-            obd.send("ATST 19", 1000); // ~100 мс ожидания ответа
-            for (int tt = 0x01; tt <= 0xFE; tt++) {
-                if (tt == 0xF1) continue; // это адрес самого адаптера
-                Progress.set("Ищу блоки на шине K-line", tt, 254);
-                if (klineSelect(obd, tt)) {
-                    responders.add(tt);
-                    AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X отвечает", tt));
-                }
-                if ((tt & 0x0F) == 0x0F) {
-                    AppLog.log(String.format(Locale.ROOT, "K-line: проверены адреса до %02X", tt));
-                }
+
+            // 1. Двигатель на своём протоколе
+            if (proto.equals("3")) {
+                obd.send("ATST 32", 1000); // ~200 мс ожидания ответа
+                obd.send("ATSH 68 6A F0", 1500);
+                obd.send("ATWM 68 6A F0 01 00", 1500);
+                int ok = scanService(obd, "ISO", found, 1500, 0x01, 0x00, 0xFF, 1);
+                ok += scanService(obd, "ISO", found, 1500, 0x21, 0x00, 0xFF, 1);
+                answers += ok;
+                sb.append("Двигатель (ISO 9141): данных отдал — ").append(ok).append("\n");
             }
-            if (responders.isEmpty()) {
-                sb.append("Ни один блок не ответил на быстрое подключение. Все попытки записаны в журнал.\n\n");
+
+            // 2–4. Перебор адресов
+            obd.send("ATSP5", 1500);   // ISO 14230
+            obd.send("ATST 19", 1000); // ~100 мс ожидания ответа
+            List<Integer> done = new ArrayList<>(); // уже прочитанные блоки — второй раз не читаем
+            answers += klinePass(obd, sb, found, done, 2, "10400 бод, прибор F1", 0xF1, false);
+            answers += klinePass(obd, sb, found, done, 3, "10400 бод, прибор F0", 0xF0, false);
+            String br = obd.send("STPBR 9600", 1500);
+            AppLog.log("K-line: скорость 9600 — " + br.trim() + ", адаптер показывает "
+                    + obd.send("STPBRR", 1500).trim());
+            if (br.contains("?")) {
+                sb.append("Проход 4: адаптер не умеет менять скорость — пропущен\n");
             } else {
-                List<String> ids = new ArrayList<>();
-                for (int tt : responders) ids.add(String.format(Locale.ROOT, "%02X", tt));
-                sb.append("Отвечают блоки: ").append(String.join(", ", ids)).append("\n\n");
-                for (int tt : responders) {
-                    if (!klineSelect(obd, tt)) {
-                        AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X второй раз не ответил", tt));
-                        continue;
-                    }
-                    String id = String.format(Locale.ROOT, "K%02X", tt);
-                    int ok = scanLids(obd, id, found, 1500);
-                    // Журнал 06.12: в «21 xx» пробега нет. Владелец форума Toyota: отдельный счётчик км есть
-                    // в блоке двигателя (виден в Techstream) — читаем и другими службами чтения.
-                    ok += scanService(obd, id, found, 1500, 0x1A, 0x80, 0xFF, 1);
-                    ok += scanService(obd, id, found, 1500, 0x22, 0x0000, 0x01FF, 2);
-                    ok += scanService(obd, id, found, 1500, 0x22, 0xF100, 0xF1FF, 2);
-                    answers += ok;
-                    sb.append(String.format(Locale.ROOT, "Блок %02X: данных отдал — %d%n", tt, ok));
-                }
+                answers += klinePass(obd, sb, found, done, 4, "9600 бод, пробуждение 35/15 мс", 0xF0, true);
             }
         } catch (IOException e) {
             AppLog.logError("опрос K-line", e);
@@ -232,13 +283,77 @@ public final class ToyotaScanner {
         return sb.toString();
     }
 
-    /** Быстрое подключение к блоку tt по K-line. true — блок ответил. */
-    private static boolean klineSelect(ObdConnection obd, int tt) throws IOException {
-        String h = String.format(Locale.ROOT, "81 %02X F1", tt);
+    /**
+     * Один проход: подключение к адресам 01–EF (F0–FF — адреса приборов), у ответивших — чтение.
+     * Возвращает число ответов с данными.
+     */
+    private static int klinePass(ObdConnection obd, StringBuilder sb, Map<Long, List<String>> found,
+                                 List<Integer> done, int pass, String how, int tester, boolean toyota9600) throws IOException {
+        List<Integer> responders = new ArrayList<>();
+        AppLog.log("K-line: проход " + pass + " — " + how);
+        for (int tt = 0x01; tt <= 0xEF; tt++) {
+            Progress.set("Проход " + pass + " из 4: ищу блоки (" + how + ")", tt, 0xEF);
+            if (klineSelect(obd, tt, tester, toyota9600)) {
+                responders.add(tt);
+                AppLog.log(String.format(Locale.ROOT, "K-line: проход %d, блок %02X отвечает", pass, tt));
+            }
+            if ((tt & 0x0F) == 0x0F) {
+                AppLog.log(String.format(Locale.ROOT, "K-line: проход %d, проверены адреса до %02X", pass, tt));
+            }
+        }
+        if (responders.isEmpty()) {
+            sb.append("Проход ").append(pass).append(" (").append(how).append("): никто не ответил\n");
+            return 0;
+        }
+        List<String> ids = new ArrayList<>();
+        for (int tt : responders) ids.add(String.format(Locale.ROOT, "%02X", tt));
+        sb.append("Проход ").append(pass).append(" (").append(how).append("): отвечают ")
+                .append(String.join(", ", ids)).append("\n");
+        int answers = 0;
+        for (int tt : responders) {
+            if (done.contains(tt)) {
+                sb.append(String.format(Locale.ROOT, "  блок %02X: уже прочитан в прошлом проходе%n", tt));
+                continue;
+            }
+            done.add(tt);
+            if (!klineSelect(obd, tt, tester, toyota9600)) {
+                AppLog.log(String.format(Locale.ROOT, "K-line: блок %02X второй раз не ответил", tt));
+                continue;
+            }
+            String id = String.format(Locale.ROOT, "%d%02X", pass, tt);
+            int ok = scanLids(obd, id, found, 1500);
+            ok += scanService(obd, id, found, 1500, 0x1A, 0x80, 0xFF, 1);
+            ok += scanService(obd, id, found, 1500, 0x22, 0x0000, 0x01FF, 2);
+            ok += scanService(obd, id, found, 1500, 0x22, 0xF100, 0xF1FF, 2);
+            answers += ok;
+            sb.append(String.format(Locale.ROOT, "  блок %02X: данных отдал — %d%n", tt, ok));
+        }
+        return answers;
+    }
+
+    /**
+     * Подключение к блоку tt по K-line. true — блок ответил.
+     * toyota9600: своё «пробуждение» Toyota 35 мс / 15 мс (STIFI) вместо обычного 25/25 (ATFI).
+     */
+    private static boolean klineSelect(ObdConnection obd, int tt, int tester, boolean toyota9600)
+            throws IOException {
+        String h = String.format(Locale.ROOT, "81 %02X %02X", tt, tester);
         obd.send("ATSH " + h, 1000);
         obd.send("ATWM " + h + " 3E", 1000); // поддержание связи — тому же блоку
-        String r = obd.send("ATFI", 4000).toUpperCase(Locale.ROOT);
-        boolean ok = r.contains("OK") && !r.contains("ERROR");
+        String r;
+        boolean ok;
+        if (toyota9600) {
+            int cs = (0x81 + tt + tester + 0x81) & 0xFF;
+            String msg = String.format(Locale.ROOT, "81%02X%02X81%02X", tt, tester, cs);
+            r = obd.send("STIFI 35, 15, " + msg, 4000).toUpperCase(Locale.ROOT);
+            // Ответ блока на подключение начинается с C1 (заголовки выключены, пробелы тоже)
+            String bytes = r.replace("BUS INIT", "").replaceAll("[^0-9A-F]", "");
+            ok = bytes.startsWith("C1") && !r.contains("ERROR") && !r.contains("?") && !r.contains("NO DATA");
+            if (tt == 0x01) AppLog.log("K-line: первый ответ на STIFI — «" + r.trim() + "»");
+        } else {
+            r = obd.send("ATFI", 4000).toUpperCase(Locale.ROOT);
+            ok = r.contains("OK") && !r.contains("ERROR");
+        }
         if (!ok && !r.contains("ERROR") && !r.trim().isEmpty()) {
             AppLog.log(String.format(Locale.ROOT, "K-line: %02X на подключение ответил «%s»", tt, r.trim()));
         }
@@ -256,7 +371,7 @@ public final class ToyotaScanner {
     private static int blocksOf(List<String> places) {
         List<String> ids = new ArrayList<>();
         for (String p : places) {
-            String id = p.substring(0, 3);
+            String id = p.substring(1, 3); // «210 21 01»: проход 2, блок 10 — блок один, проход любой
             if (!ids.contains(id)) ids.add(id);
         }
         return ids.size();
