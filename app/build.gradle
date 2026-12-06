@@ -10,8 +10,8 @@ android {
         applicationId 'pt.mkmedia.obdscanner'
         minSdk 24
         targetSdk 34
-        versionCode 17
-        versionName '2.3.1'
+        versionCode 18
+        versionName '2.4.0'
     }
 
     compileOptions {

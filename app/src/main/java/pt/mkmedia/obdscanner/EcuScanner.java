@@ -18,7 +18,7 @@ public final class EcuScanner {
         return "дополнительный блок";
     }
 
-    public static String scan(ObdConnection obd) throws IOException {
+    public static String scan(ObdConnection obd, String vin) throws IOException {
         if (!obd.can) {
             return "Сканирование блоков пока работает только на машинах с шиной CAN. Эта машина использует старый протокол.";
         }
@@ -111,7 +111,11 @@ public final class EcuScanner {
                 sb.append("Общий пробег в блоках совпадает.\n\n");
             }
         }
-        sb.append(readVagInstrumentCluster(obd));
+        if (ToyotaScanner.isToyota(vin)) {
+            sb.append(ToyotaScanner.scan(obd));
+        } else {
+            sb.append(readVagInstrumentCluster(obd));
+        }
         return sb.toString();
     }
 
@@ -307,7 +311,7 @@ public final class EcuScanner {
     }
 
     /** Отправляет UDS-запрос и собирает ответ (в т.ч. многострочный). null = нет ответа. */
-    private static List<Integer> udsRequest(ObdConnection obd, String cmd, int timeout) throws IOException {
+    static List<Integer> udsRequest(ObdConnection obd, String cmd, int timeout) throws IOException {
         String raw = obd.send(cmd, timeout);
         if (raw == null) return null;
         String u = raw.toUpperCase(Locale.ROOT);
