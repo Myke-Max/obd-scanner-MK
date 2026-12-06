@@ -297,7 +297,8 @@ public class MainActivity extends Activity {
                 ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen)),
                 ui.tile("📤", "Отчёт", "Отправить или переслать отчёт", Ui.GREEN, () -> go(this::reportScreen))));
         c.addView(ui.pair(
-                ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen)), null));
+                ui.tile("🔧", "Сервис", "Сброс ТО, аккумулятор, тесты датчиков, разгон и расход", Ui.ORANGE, () -> go(this::serviceScreen)),
+                ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen))));
 
         TextView ver = ui.text("Версия " + BuildConfig.VERSION_NAME + " · MK Media", 11.5f, Ui.TEXT2, false);
         ver.setGravity(Gravity.CENTER);
@@ -1374,6 +1375,217 @@ public class MainActivity extends Activity {
                     });
                 }))
                 .setNegativeButton("Отмена", null).show();
+    }
+
+    // ============================== сервис (3.2) ==============================
+
+    private void serviceScreen() {
+        LinearLayout c = page("Сервис", null, null);
+        Garage.Car car = Garage.current(this);
+        String make = car != null ? car.make : "";
+        c.addView(ui.listRow("🛢", Ui.ORANGE, "Сброс сервиса (масло / ТО)", make.isEmpty() ? "Выберите машину в гараже — покажу порядок для марки" : "Порядок для " + make,
+                () -> showText("Сброс сервиса" + (make.isEmpty() ? "" : " — " + make), ServiceGuide.serviceReset(make)
+                        + "\n\nПочему не через разъём: команды электронного сброса у каждой марки свои и не публикуются. "
+                        + "Записывать в приборку команды наугад нельзя — это может её испортить. Кнопками на приборке сброс безопасен.")));
+        c.addView(ui.listRow("🔋", Ui.GREEN, "Аккумулятор и генератор", "Напряжение покоя, при пуске и при работе", () -> { if (needConnection()) go(this::batteryScreen); }));
+        c.addView(ui.listRow("🧪", Ui.PURPLE, "Тесты датчиков", "Результаты самопроверок двигателя: пройдены или нет", () -> { if (needConnection()) go(this::mode06Screen); }));
+        c.addView(ui.listRow("🏁", Ui.CYAN, "Разгон и расход", "Таймер 0–60 и 0–100 км/ч, расход топлива сейчас", () -> { if (needConnection()) go(this::perfScreen); }));
+    }
+
+    private double readVolt() throws IOException {
+        String v = obd.send("ATRV", 1500).replace(">", "").replace("V", "").replace(",", ".").trim();
+        try {
+            return Double.parseDouble(v);
+        } catch (NumberFormatException e) {
+            return Double.NaN;
+        }
+    }
+
+    private void batteryScreen() {
+        LinearLayout c = page("Аккумулятор", null, null);
+        final int s = screen;
+        LinearLayout now = ui.card();
+        now.addView(ui.text("Сейчас на разъёме", 13f, Ui.TEXT2, false));
+        TextView big = ui.text("—", 34f, Ui.TEXT, true);
+        now.addView(big);
+        TextView verdict = ui.text("", 13.5f, Ui.TEXT2, false);
+        now.addView(verdict);
+        c.addView(now);
+        LinearLayout res = ui.card();
+        TextView rt = ui.text("Проверка пуска: заглушите двигатель, нажмите кнопку и в течение 10 секунд заведите машину.", 13.5f, Ui.TEXT2, false);
+        res.addView(rt);
+        c.addView(res, ui.matchTop(12));
+        final boolean[] crank = {false};
+        c.addView(ui.button("▶  Проверить пуск", Ui.GREEN, true, () -> crank[0] = true), ui.matchTop(12));
+        TextView norms = ui.text("Нормы: двигатель заглушен — 12,4–12,8 В; при пуске — не ниже 9,6–10 В; двигатель работает — 13,6–14,8 В (генератор заряжает).", 12f, Ui.TEXT2, false);
+        norms.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(norms);
+        liveRunning = true;
+        worker.submit(() -> {
+            try {
+                obd.logTraffic = false;
+                while (liveRunning && screen == s && obd != null) {
+                    double v = readVolt();
+                    String txt = Double.isNaN(v) ? "—" : String.format(Locale.ROOT, "%.2f В", v);
+                    String ver = Double.isNaN(v) ? "" : v >= 13.4 ? (v > 15.0 ? "⚠ Слишком высокое — перезаряд (регулятор генератора)" : "Двигатель работает, генератор заряжает ✓")
+                            : v >= 12.4 ? "Заглушен: аккумулятор заряжен ✓" : v >= 12.0 ? "Заглушен: аккумулятор подсел" : "Заглушен: аккумулятор разряжен — нужна зарядка или замена";
+                    onScreen(s, () -> { big.setText(txt); verdict.setText(ver); });
+                    if (crank[0]) {
+                        crank[0] = false;
+                        double rest = v, min = v;
+                        long end = System.currentTimeMillis() + 10000;
+                        onScreen(s, () -> rt.setText("Заводите двигатель… (10 секунд)"));
+                        while (System.currentTimeMillis() < end && liveRunning && screen == s) {
+                            double x = readVolt();
+                            if (!Double.isNaN(x) && x < min) min = x;
+                        }
+                        Thread.sleep(3000);
+                        double run = readVolt();
+                        final double mn = min, rs = rest, rn = run;
+                        String verdictCrank = mn >= 10.0 ? "аккумулятор держит пуск ✓" : mn >= 9.6 ? "на грани — аккумулятор слабеет" : "⚠ сильная просадка — аккумулятор слабый (или плохой контакт)";
+                        String verdictRun = rn >= 13.6 && rn <= 14.8 ? "генератор заряжает ✓" : rn > 14.8 ? "⚠ перезаряд" : rn > 12.9 ? "⚠ заряд слабый — проверьте генератор и ремень" : "двигатель не завёлся?";
+                        onScreen(s, () -> rt.setText(String.format(Locale.ROOT,
+                                "До пуска: %.2f В\nМинимум при пуске: %.2f В — %s\nПосле пуска: %.2f В — %s", rs, mn, verdictCrank, rn, verdictRun)));
+                        AppLog.log(String.format(Locale.ROOT, "Проверка АКБ: покой %.2f, пуск мин %.2f, работа %.2f", rs, mn, rn));
+                    }
+                    Thread.sleep(400);
+                }
+            } catch (IOException e) {
+                AppLog.logError("аккумулятор", e);
+                connected = false;
+                toast("Связь с адаптером потеряна.");
+            } catch (InterruptedException ignored) {
+            } finally {
+                if (obd != null) obd.logTraffic = true;
+            }
+        });
+    }
+
+    private void mode06Screen() {
+        LinearLayout c = page("Тесты датчиков", null, null);
+        final int s = screen;
+        if (obd != null && !obd.can) {
+            c.addView(ui.text("Тесты датчиков (режим 06) приложение читает только у машин с шиной CAN. У этой машины старая шина K-line.", 14f, Ui.TEXT2, false));
+            return;
+        }
+        LinearLayout load = loadingCard("Читаю результаты самопроверок…");
+        c.addView(load);
+        runTask(() -> {
+            List<ServiceGuide.Test> tests = ServiceGuide.mode06(obd);
+            onScreen(s, () -> {
+                c.removeView(load);
+                TextView expl = ui.text("Машина сама проверяет датчики и катализатор во время поездок и хранит последний результат с допуском. «Не пройден» — повод присмотреться, даже если ошибки ещё нет.", 13f, Ui.TEXT2, false);
+                expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+                c.addView(expl);
+                if (tests.isEmpty()) {
+                    c.addView(ui.text("Машина не отдаёт результаты тестов (или их стёрли вместе с ошибками).", 14f, Ui.TEXT2, false));
+                    return;
+                }
+                int bad = 0;
+                for (ServiceGuide.Test t : tests) if (!t.pass) bad++;
+                c.addView(ui.chip(bad == 0 ? "Все " + tests.size() + " тестов пройдены" : "Не пройдено: " + bad + " из " + tests.size(), bad == 0 ? Ui.GREEN : Ui.ORANGE));
+                LinearLayout card = ui.card();
+                for (ServiceGuide.Test t : tests) {
+                    card.addView(ui.kv(t.name, t.pass ? "✓" : "✗", t.pass ? Ui.GREEN : Ui.ORANGE));
+                    TextView d = ui.text(t.detail, 11.5f, Ui.TEXT2, false);
+                    card.addView(d);
+                }
+                c.addView(card, ui.matchTop(12));
+            });
+        });
+    }
+
+    private void perfScreen() {
+        LinearLayout c = page("Разгон и расход", null, null);
+        final int s = screen;
+        if (supportedPids == null) {
+            c.addView(loadingCard("Узнаю, какие датчики есть у этой машины…"));
+            runTask(() -> {
+                List<Integer> sup = Pids.supported(obd);
+                ui(() -> { supportedPids = sup; if (screen == s) refresh(); });
+            });
+            return;
+        }
+        Garage.Car car = Garage.current(this);
+        boolean diesel = car != null && car.fuel.startsWith("Дизель");
+        boolean fuelRate = supportedPids.contains(0x5E);
+        boolean maf = supportedPids.contains(0x10) && !diesel;
+        LinearLayout sp = ui.card();
+        sp.addView(ui.text("Скорость", 13f, Ui.TEXT2, false));
+        TextView speed = ui.text("—", 40f, Ui.TEXT, true);
+        sp.addView(speed);
+        TextView cons = ui.text(fuelRate || maf ? "Расход: —" : "Расход: машина не сообщает нужных датчиков", 15f, Ui.CYAN, true);
+        sp.addView(cons);
+        c.addView(sp);
+        LinearLayout tm = ui.card();
+        tm.addView(ui.text("Таймер разгона", 13f, Ui.TEXT2, false));
+        TextView timer = ui.text("Остановитесь — таймер запустится, как только машина тронется.", 15f, Ui.TEXT, true);
+        tm.addView(timer);
+        TextView results = ui.text("", 14f, Ui.GREEN, true);
+        tm.addView(results);
+        c.addView(tm, ui.matchTop(12));
+        TextView note = ui.text("Точность таймера ±0,2 с (машина отвечает 5–10 раз в секунду). Расход — оценка по датчикам" + (maf && !fuelRate ? " (по расходу воздуха, для бензина)" : "") + ". Замеры — только на закрытой площадке.", 12f, Ui.TEXT2, false);
+        note.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(note);
+        liveRunning = true;
+        worker.submit(() -> {
+            try {
+                obd.logTraffic = false;
+                boolean armed = false, running = false;
+                long t0 = 0;
+                double t60 = 0;
+                int n = 0;
+                while (liveRunning && screen == s && obd != null) {
+                    List<Integer> d = ObdParser.findData(obd.send("010D", 1500), 1, 0x0D);
+                    long now = System.currentTimeMillis();
+                    if (d == null || d.isEmpty()) continue;
+                    int v = d.get(0);
+                    onScreen(s, () -> speed.setText(v + " км/ч"));
+                    if (v == 0) {
+                        if (!armed || running) onScreen(s, () -> timer.setText("Готово: трогайтесь"));
+                        armed = true;
+                        running = false;
+                    } else if (armed && !running) {
+                        running = true;
+                        t0 = now;
+                        t60 = 0;
+                    }
+                    if (running) {
+                        double el = (now - t0) / 1000.0;
+                        if (v >= 60 && t60 == 0) t60 = el;
+                        final double elF = el;
+                        onScreen(s, () -> timer.setText(String.format(Locale.ROOT, "%.1f с", elF)));
+                        if (v >= 100) {
+                            running = false;
+                            armed = false;
+                            final double a60 = t60;
+                            onScreen(s, () -> results.setText(String.format(Locale.ROOT, "0–60: %.1f с   ·   0–100: %.1f с", a60, elF)));
+                            AppLog.log(String.format(Locale.ROOT, "Разгон: 0-60 %.1f с, 0-100 %.1f с", a60, elF));
+                        }
+                    }
+                    if (!running && (fuelRate || maf) && (n++ % 3 == 0)) {
+                        double lph = Double.NaN;
+                        if (fuelRate) {
+                            List<Integer> f = ObdParser.findData(obd.send("015E", 1500), 1, 0x5E);
+                            if (f != null && f.size() >= 2) lph = (f.get(0) * 256 + f.get(1)) / 20.0;
+                        } else {
+                            List<Integer> f = ObdParser.findData(obd.send("0110", 1500), 1, 0x10);
+                            if (f != null && f.size() >= 2) lph = (f.get(0) * 256 + f.get(1)) / 100.0 * 3600 / (14.7 * 745);
+                        }
+                        if (!Double.isNaN(lph)) {
+                            String t = v > 3 ? String.format(Locale.ROOT, "Расход: %.1f л/100 км", lph * 100 / v) : String.format(Locale.ROOT, "Расход: %.2f л/ч (стоим)", lph);
+                            onScreen(s, () -> cons.setText(t));
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                AppLog.logError("разгон", e);
+                connected = false;
+                toast("Связь с адаптером потеряна.");
+            } finally {
+                if (obd != null) obd.logTraffic = true;
+            }
+        });
     }
 
     // ============================== история ==============================
