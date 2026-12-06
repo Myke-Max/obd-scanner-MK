@@ -199,11 +199,12 @@ public final class ToyotaScanner {
             String t = obd.send("0100", 8000).toUpperCase(Locale.ROOT);
             if (t.contains("CAN ERROR") || t.contains("UNABLE") || t.contains("BUS")) {
                 sb.append("\nШины CAN на разъёме нет — блоки только на K-line.\n");
-                answers += slowScan(obd, responders, found, sb);
             } else {
                 sb.append("\nНа разъёме есть шина CAN — опрашиваю и её:\n");
                 sb.append(scan(obd));
             }
+            // Журнал 06.12 15:27: на CAN «NO DATA», никто не ответил — приборку ищем медленным подключением K-line
+            answers += slowScan(obd, responders, found, sb);
         } catch (IOException e) {
             AppLog.logError("опрос K-line", e);
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
