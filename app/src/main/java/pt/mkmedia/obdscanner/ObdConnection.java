@@ -4,19 +4,28 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
 import java.util.UUID;
 
-/** Соединение с адаптером OBDLink LX по Bluetooth. */
+/**
+ * Соединение с адаптером ELM327/STN. 3.7: Bluetooth (обычный), Bluetooth LE, Wi‑Fi и USB — у каждого свои потоки,
+ * дальше всё одинаково (команды AT/ST, ответ до «>»).
+ */
 public class ObdConnection {
     private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
     private BluetoothSocket socket;
     private InputStream in;
     private OutputStream out;
+    private Closeable link;
+    /** Как подключён адаптер: «Bluetooth», «Bluetooth LE», «Wi‑Fi», «USB». */
+    public String transport = "Bluetooth";
+    /** 3.7: что умеет адаптер (проверено после подключения); null — не проверялся. */
+    public volatile AdapterProbe.Info info;
 
     public boolean can = true;
     public boolean carResponding = false;
@@ -41,7 +50,28 @@ public class ObdConnection {
         AppLog.log("Bluetooth-соединение установлено");
         in = socket.getInputStream();
         out = socket.getOutputStream();
+        link = socket;
+        transport = "Bluetooth";
+        init();
+    }
 
+    /** 3.7: подключение по готовым потокам (Bluetooth LE, Wi‑Fi, USB). */
+    public void connectStreams(String transport, InputStream in, OutputStream out, Closeable link) throws IOException {
+        this.transport = transport;
+        this.in = in;
+        this.out = out;
+        this.link = link;
+        AppLog.log("Подключение: " + transport);
+        try {
+            init();
+        } catch (IOException | RuntimeException e) {
+            close();
+            throw e;
+        }
+    }
+
+    /** Настройка адаптера и первый запрос к машине. */
+    private void init() throws IOException {
         send("ATZ", 4000);
         send("ATE0", 1500);
         send("ATL0", 1500);
@@ -125,7 +155,8 @@ public class ObdConnection {
     public void close() {
         AppLog.log("Соединение закрыто");
         try {
-            if (socket != null) socket.close();
+            if (link != null) link.close();
+            else if (socket != null) socket.close();
         } catch (IOException ignored) {
         }
     }

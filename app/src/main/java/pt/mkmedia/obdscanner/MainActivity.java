@@ -5,6 +5,22 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.hardware.usb.UsbManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.view.WindowManager;
+
+import com.hoho.android.usbserial.driver.UsbSerialDriver;
+import com.hoho.android.usbserial.driver.UsbSerialProber;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -35,6 +51,8 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -70,6 +88,12 @@ public class MainActivity extends Activity {
     // результаты для отчёта
     private String lastDtcText = "";
     private String lastLiveText = "";
+    /** 3.7: итог теста двигателя по живым данным (null — не проводился). */
+    private List<EngineTest.Finding> engineFindings;
+    private volatile boolean engineSkip, engineStop;
+    private UsbSerialDriver pendingUsb;
+    private BroadcastReceiver usbReceiver;
+    private static final String USB_PERMISSION = "pt.mkmedia.obdscanner.USB_PERMISSION";
     private String lastScanText = "";
     private final Set<String> sessionAnomalies = new java.util.concurrent.CopyOnWriteArraySet<>();
 
@@ -135,6 +159,7 @@ public class MainActivity extends Activity {
 
     /** Новая страница: верхняя строка (назад + заголовок) и прокручиваемое содержимое. */
     private LinearLayout page(String title, String action, Runnable onAction) {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // 3.7: включает только живые данные и тест
         LinearLayout root = ui.vbox();
         root.setBackgroundColor(Ui.BG);
         LinearLayout bar = ui.hbox();
@@ -265,6 +290,13 @@ public class MainActivity extends Activity {
             LinearLayout chips = ui.hbox();
             chips.setPadding(0, ui.dp(10), 0, 0);
             chips.addView(ui.chip(obd != null && obd.can ? "CAN" : "K-line", Ui.CYAN));
+            if (obd != null && obd.info != null && !demoMode) {
+                TextView ad = ui.chip("🔌 " + obd.transport + " ›", obd.info.modules() ? Ui.GREEN : Ui.ORANGE);
+                ad.setOnClickListener(v -> go(this::adapterScreen));
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+                p.leftMargin = ui.dp(8);
+                chips.addView(ad, p);
+            }
             if (!voltage.isEmpty()) {
                 TextView v = ui.chip("🔋 " + voltage, voltageColor());
                 LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
@@ -313,6 +345,9 @@ public class MainActivity extends Activity {
         c.addView(ui.pair(
                 ui.tile("📸", "Стоп-кадр", "Данные в момент появления ошибки", Ui.ORANGE, () -> { if (needConnection()) go(this::freezeScreen); }),
                 ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
+        c.addView(ui.pair(
+                ui.tile("🔬", "Тест двигателя", engineFindings == null ? "Скрытые неисправности, когда ошибок нет" : engineSummary(), Ui.GREEN, () -> { if (needConnection()) go(this::engineTestScreen); }),
+                ui.tile("🔌", "Адаптер", "Что умеет ваш адаптер · Bluetooth, Wi‑Fi, USB", Ui.CYAN, () -> go(this::adapterScreen))));
 
         c.addView(ui.label("Данные"));
         c.addView(ui.pair(
@@ -378,25 +413,194 @@ public class MainActivity extends Activity {
             for (int r : res) if (r != PackageManager.PERMISSION_GRANTED) ok = false;
             if (ok) chooseDevice();
             else toast("Нужно разрешение «Устройства поблизости» — без него Bluetooth не работает.");
+        } else if (code == 2) {
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) startBle();
+            else toast("Без разрешения на местоположение Android до 12 версии не ищет устройства Bluetooth LE.");
         }
     }
 
+    /** 3.7: адаптеры любого подключения — Bluetooth, Bluetooth LE, Wi‑Fi, USB — и демо-машина. */
     private void chooseDevice() {
-        // 3.3: первая строка — «Демо-машина»: проверить все экраны без машины и без адаптера
+        String[] types = {
+                "🔵 Bluetooth\nбольшинство адаптеров ELM327, OBDLink LX и MX+",
+                "📶 Bluetooth LE (4.0 / 5.0)\nадаптеры, которых нет в списке связанных, например OBDLink CX",
+                "📡 Wi‑Fi\nадаптеры со своей сетью Wi‑Fi (обычно 192.168.0.10)",
+                "🔌 USB-кабель\nчерез переходник OTG: ELM327 USB, OBDLink SX/EX",
+                "🧪 Демо-машина\nпроверить приложение без машины и адаптера"};
+        new AlertDialog.Builder(this).setTitle("Как подключён адаптер?").setItems(types, (d, i) -> {
+            if (i == 0) chooseClassic();
+            else if (i == 1) startBle();
+            else if (i == 2) askWifi();
+            else if (i == 3) chooseUsb();
+            else connectDemo();
+        }).show();
+    }
+
+    private void chooseClassic() {
         BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-        List<BluetoothDevice> list = new ArrayList<>();
-        if (ad != null && ad.isEnabled()) list.addAll(ad.getBondedDevices());
+        if (ad == null || !ad.isEnabled()) {
+            toast("Bluetooth выключен — включите его в настройках телефона.");
+            return;
+        }
+        List<BluetoothDevice> list = new ArrayList<>(ad.getBondedDevices());
         list.sort((x, y) -> Boolean.compare(looksLikeObd(y), looksLikeObd(x)));
-        String[] names = new String[list.size() + 1];
-        names[0] = "🧪 Демо-машина (без адаптера)\nпроверить приложение без машины";
+        if (list.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Нет связанных адаптеров")
+                    .setMessage("Свяжите адаптер в настройках Bluetooth телефона (PIN обычно 1234 или 0000). Если адаптер там не находится — он, скорее всего, Bluetooth LE: выберите этот способ.")
+                    .setPositiveButton("Понятно", null).show();
+            return;
+        }
+        String[] names = new String[list.size()];
         for (int i = 0; i < list.size(); i++) {
             BluetoothDevice d = list.get(i);
-            names[i + 1] = (d.getName() != null ? d.getName() : "Без имени") + "\n" + d.getAddress();
+            names[i] = (d.getName() != null ? d.getName() : "Без имени") + "\n" + d.getAddress();
         }
-        String title = ad == null || !ad.isEnabled() ? "Bluetooth выключен — доступна демо-машина"
-                : list.isEmpty() ? "Нет связанных адаптеров (PIN 1234 или 0000)" : "Выберите адаптер";
-        new AlertDialog.Builder(this).setTitle(title)
-                .setItems(names, (dlg, i) -> { if (i == 0) connectDemo(); else connect(list.get(i - 1)); }).show();
+        new AlertDialog.Builder(this).setTitle("Выберите адаптер")
+                .setItems(names, (dlg, i) -> connect(list.get(i))).show();
+    }
+
+    private void startBle() {
+        if (Build.VERSION.SDK_INT < 31 && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 2);
+            return;
+        }
+        BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+        BluetoothLeScanner sc = ad != null && ad.isEnabled() ? ad.getBluetoothLeScanner() : null;
+        if (sc == null) {
+            toast("Bluetooth выключен — включите его в настройках телефона.");
+            return;
+        }
+        Map<String, BluetoothDevice> found = new LinkedHashMap<>();
+        ScanCallback cb = new ScanCallback() {
+            @Override
+            public void onScanResult(int type, ScanResult r) {
+                BluetoothDevice d = r.getDevice();
+                if (d.getName() != null) synchronized (found) { found.put(d.getAddress(), d); }
+            }
+
+            @Override
+            public void onScanFailed(int code) {
+                AppLog.log("Bluetooth LE: поиск не запустился, код " + code);
+            }
+        };
+        AlertDialog wait = new AlertDialog.Builder(this).setTitle("Bluetooth LE")
+                .setMessage("Ищу адаптеры рядом… 6 секунд. Зажигание должно быть включено.").setCancelable(false).show();
+        try {
+            sc.startScan(cb);
+        } catch (RuntimeException e) {
+            AppLog.logError("поиск Bluetooth LE", e);
+            wait.dismiss();
+            toast("Поиск Bluetooth LE не запустился: " + e.getMessage());
+            return;
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            try {
+                sc.stopScan(cb);
+            } catch (RuntimeException e) {
+                AppLog.log("Bluetooth LE: остановка поиска: " + e);
+            }
+            wait.dismiss();
+            List<BluetoothDevice> list;
+            synchronized (found) { list = new ArrayList<>(found.values()); }
+            list.sort((x, y) -> Boolean.compare(looksLikeObd(y), looksLikeObd(x)));
+            AppLog.log("Bluetooth LE: найдено устройств " + list.size());
+            if (list.isEmpty()) {
+                new AlertDialog.Builder(this).setTitle("Адаптеры не найдены")
+                        .setMessage("Рядом нет устройств Bluetooth LE. Проверьте, что адаптер вставлен и горит, зажигание включено; адаптер не должен быть подключён к другому телефону.")
+                        .setPositiveButton("Понятно", null).show();
+                return;
+            }
+            String[] names = new String[list.size()];
+            for (int i = 0; i < list.size(); i++) names[i] = list.get(i).getName() + "\n" + list.get(i).getAddress();
+            new AlertDialog.Builder(this).setTitle("Выберите адаптер (Bluetooth LE)").setItems(names, (d, i) -> {
+                BluetoothDevice dev = list.get(i);
+                connectWith(dev.getName(), c -> BleLink.connect(this, dev, c),
+                        "Адаптер должен быть рядом и не подключён к другому телефону или приложению.");
+            }).show();
+        }, 6000);
+    }
+
+    private void askWifi() {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(prefs().getString("wifi_addr", "192.168.0.10:35000"));
+        LinearLayout box = ui.vbox();
+        box.setPadding(ui.dp(20), ui.dp(4), ui.dp(20), 0);
+        box.addView(e);
+        new AlertDialog.Builder(this).setTitle("Wi‑Fi адаптер")
+                .setMessage("Сначала подключите телефон к сети Wi‑Fi адаптера в настройках телефона. Адрес и порт — в инструкции адаптера (чаще всего 192.168.0.10:35000).")
+                .setView(box)
+                .setPositiveButton("Подключить", (d, w) -> {
+                    String a = e.getText().toString().trim();
+                    String host = a;
+                    int port = 35000;
+                    int k = a.lastIndexOf(':');
+                    if (k > 0) {
+                        host = a.substring(0, k);
+                        try {
+                            port = Integer.parseInt(a.substring(k + 1));
+                        } catch (NumberFormatException ex) {
+                            toast("Порт должен быть числом, например 35000");
+                            return;
+                        }
+                    }
+                    prefs().edit().putString("wifi_addr", a).apply();
+                    final String h = host;
+                    final int pt = port;
+                    connectWith("Wi‑Fi " + h, c -> WifiLink.connect(this, c, h, pt),
+                            "Телефон должен быть подключён к сети Wi‑Fi адаптера, адрес и порт — как в инструкции.");
+                })
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void chooseUsb() {
+        UsbManager m = (UsbManager) getSystemService(Context.USB_SERVICE);
+        List<UsbSerialDriver> drivers = m == null ? new ArrayList<>() : UsbSerialProber.getDefaultProber().findAllDrivers(m);
+        if (drivers.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("USB-адаптер не найден")
+                    .setMessage("Подключите адаптер кабелем через переходник OTG. Если он уже подключён — чип адаптера не опознан: пришлите журнал (Настройки → Отправить журнал) и название адаптера.")
+                    .setPositiveButton("Понятно", null).show();
+            return;
+        }
+        if (drivers.size() == 1) {
+            usbPick(drivers.get(0));
+            return;
+        }
+        String[] names = new String[drivers.size()];
+        for (int i = 0; i < drivers.size(); i++) {
+            UsbSerialDriver d = drivers.get(i);
+            names[i] = (d.getDevice().getProductName() != null ? d.getDevice().getProductName() : "USB-устройство")
+                    + "\n" + d.getClass().getSimpleName().replace("SerialDriver", "");
+        }
+        new AlertDialog.Builder(this).setTitle("Выберите USB-адаптер").setItems(names, (dl, i) -> usbPick(drivers.get(i))).show();
+    }
+
+    private void usbPick(UsbSerialDriver d) {
+        UsbManager m = (UsbManager) getSystemService(Context.USB_SERVICE);
+        String name = d.getDevice().getProductName() != null ? d.getDevice().getProductName() : "USB-адаптер";
+        if (m.hasPermission(d.getDevice())) {
+            connectWith(name, c -> UsbLink.connect(this, d, c), "Кабель и переходник OTG вставлены плотно, зажигание включено.");
+            return;
+        }
+        pendingUsb = d;
+        if (usbReceiver == null) {
+            usbReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context ctx, Intent i) {
+                    UsbSerialDriver p = pendingUsb;
+                    pendingUsb = null;
+                    if (p == null || !USB_PERMISSION.equals(i.getAction())) return;
+                    if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) usbPick(p);
+                    else toast("Без разрешения Android не даёт работать с USB-адаптером.");
+                }
+            };
+            IntentFilter f = new IntentFilter(USB_PERMISSION);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(usbReceiver, f);
+        }
+        PendingIntent pi = PendingIntent.getBroadcast(this, 0, new Intent(USB_PERMISSION).setPackage(getPackageName()),
+                Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+        m.requestPermission(d.getDevice(), pi);
     }
 
     private void connectDemo() {
@@ -419,6 +623,7 @@ public class MainActivity extends Activity {
             try {
                 voltage = obd.send("ATRV", 1500);
                 protocol = obd.send("ATDP", 1500).replace("AUTO,", "").trim();
+                obd.info = AdapterProbe.probe(obd);
             } catch (IOException ignored) {
             }
             AppLog.log("Подключена демо-машина");
@@ -439,7 +644,17 @@ public class MainActivity extends Activity {
         return n.contains("OBD") || n.contains("ELM") || n.contains("VLINK") || n.contains("STN") || n.contains("VGATE");
     }
 
+    private interface ConnectFn {
+        void run(ObdConnection c) throws Exception;
+    }
+
     private void connect(BluetoothDevice dev) {
+        connectWith(dev.getName() != null ? dev.getName() : dev.getAddress(), c -> c.connect(dev),
+                "Адаптер связан с телефоном в настройках Bluetooth.");
+    }
+
+    /** Подключение любым способом (fn), затем общая настройка, проверка адаптера и VIN. hint — что проверить при неудаче. */
+    private void connectWith(String name, ConnectFn fn, String hint) {
         liveRunning = false;
         lastVin = "";
         protocol = "";
@@ -451,14 +666,19 @@ public class MainActivity extends Activity {
         resetChecks();
         sessionAnomalies.clear();
         EcuScanner.lastClusterKm = -1; // пробег прошлой машины не должен попасть к новой
-        deviceName = dev.getName() != null ? dev.getName() : dev.getAddress();
+        deviceName = name;
         AlertDialog wait = new AlertDialog.Builder(this).setTitle("Подключение")
                 .setMessage("Подключаюсь к " + deviceName + "… До 15 секунд.").setCancelable(false).show();
         worker.submit(() -> {
             try {
                 if (obd != null) obd.close();
                 ObdConnection c = new ObdConnection();
-                c.connect(dev);
+                fn.run(c);
+                try {
+                    c.info = AdapterProbe.probe(c);
+                } catch (IOException e) {
+                    AppLog.logError("проверка адаптера", e);
+                }
                 obd = c;
                 demoMode = false;
                 connected = true;
@@ -484,7 +704,7 @@ public class MainActivity extends Activity {
                 ui(() -> {
                     wait.dismiss();
                     new AlertDialog.Builder(this).setTitle("Не удалось подключиться")
-                            .setMessage(e.getMessage() + "\n\nПроверьте: зажигание включено, адаптер вставлен плотно и связан с телефоном в настройках Bluetooth.")
+                            .setMessage(e.getMessage() + "\n\nПроверьте: зажигание включено, адаптер вставлен плотно. " + hint)
                             .setPositiveButton("Понятно", null).show();
                     refresh();
                 });
@@ -928,6 +1148,255 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ============================== 3.7: адаптер ==============================
+
+    /** Если адаптер не умеет обращаться к блокам — карточка с причиной; true — дальше экран не строить. */
+    private boolean adapterBlocks(LinearLayout c) {
+        if (obd == null) return false;
+        String why = AdapterProbe.unsupported(obd.info, AdapterProbe.F_MODULES);
+        if (why == null) return false;
+        LinearLayout e = errorCard("Этот адаптер не поддерживает эту функцию", why, null);
+        e.addView(ui.button("🔌  Что умеет адаптер", Ui.PRIMARY, false, () -> go(this::adapterScreen)));
+        c.addView(e);
+        return true;
+    }
+
+    private void vibrate() {
+        try {
+            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE));
+            else v.vibrate(400);
+        } catch (RuntimeException e) {
+            AppLog.log("Вибрация не сработала: " + e);
+        }
+    }
+
+    private void adapterScreen() {
+        LinearLayout c = page("Адаптер", null, null);
+        final int s = screen;
+        if (!connected || obd == null) {
+            c.addView(emptyCard("🔌", "Адаптер не подключён", "После подключения приложение само проверит, что умеет адаптер.", "Подключить", this::onConnectClicked));
+            adapterGuide(c);
+            return;
+        }
+        AdapterProbe.Info i = obd.info;
+        if (i == null) {
+            LinearLayout load = loadingCard("Проверяю, что умеет адаптер…");
+            c.addView(load);
+            screenTask(s, c, load, "Проверка адаптера", () -> {
+                obd.info = AdapterProbe.probe(obd);
+                onScreen(s, this::refresh);
+            });
+            return;
+        }
+        LinearLayout head = ui.card();
+        LinearLayout r = ui.hbox();
+        r.addView(ui.badge("🔌", i.modules() ? Ui.GREEN : Ui.ORANGE, 52));
+        LinearLayout tx = ui.vbox();
+        tx.setPadding(ui.dp(14), 0, 0, 0);
+        tx.addView(ui.text(demoMode ? "Демо-адаптер" : i.name(), 18f, Ui.TEXT, true));
+        tx.addView(ui.text(obd.transport + (i.isStn() ? " · чип STN" : "") + (i.msPerRequest > 0 ? " · " + i.msPerRequest + " мс на запрос" : ""), 12.5f, Ui.TEXT2, false));
+        r.addView(tx, Ui.weight(1));
+        head.addView(r);
+        head.addView(ui.kv("Ответ на ATI", i.version.isEmpty() ? "—" : i.version, Ui.TEXT));
+        if (!i.device.isEmpty()) head.addView(ui.kv("Описание (AT@1)", i.device, Ui.TEXT));
+        if (i.isStn()) head.addView(ui.kv("Прошивка STN", i.stn, Ui.TEXT));
+        c.addView(head);
+        if (i.versionMismatch()) {
+            LinearLayout w = ui.card();
+            w.setBackground(ui.rrStroke(Ui.SURFACE, Ui.alpha(Ui.ORANGE, 0x80), 18));
+            w.addView(ui.text("⚠ Версия не совпадает с умениями", 15f, Ui.ORANGE, true));
+            w.addView(ui.text("Адаптер называет себя ELM327 " + i.version.replaceAll("(?i).*?(v\\d\\.\\d).*", "$1")
+                    + ", но команд, которые есть даже у старых версий, у него нет. Так отвечают дешёвые копии. Ниже — по тому, что он умеет на самом деле.", 13f, Ui.TEXT2, false));
+            c.addView(w, ui.matchTop(10));
+        }
+        c.addView(ui.label("Что работает с этим адаптером"));
+        LinearLayout fc = ui.card();
+        for (AdapterProbe.Feature f : AdapterProbe.features(i, obd.can)) {
+            LinearLayout row = ui.hbox();
+            int col = f.state == 2 ? Ui.GREEN : f.state == 1 ? Ui.ORANGE : Ui.RED;
+            row.addView(ui.text(f.state == 2 ? "✓" : f.state == 1 ? "◐" : "✗", 16f, col, true));
+            LinearLayout t = ui.vbox();
+            t.setPadding(ui.dp(10), 0, 0, ui.dp(10));
+            t.addView(ui.text(f.name, 14f, Ui.TEXT, true));
+            t.addView(ui.text(f.state == 0 ? "Этот адаптер не поддерживает: " + f.why : f.why, 12.5f, Ui.TEXT2, false));
+            row.addView(t, Ui.weight(1));
+            fc.addView(row);
+        }
+        c.addView(fc);
+        c.addView(ui.label("Команды адаптера"));
+        LinearLayout cc = ui.card();
+        for (String[] k : AdapterProbe.COMMANDS) cc.addView(ui.kv(k[1] + " — " + k[2], i.has(k[0]) ? "✓ есть" : "✗ нет", i.has(k[0]) ? Ui.GREEN : Ui.RED));
+        TextView note = ui.text("Проверка безвредная: команды ставят то, что и так стоит по умолчанию. Некоторые копии отвечают «OK» на любую команду — тогда видно только по результату (функция не найдёт блоков).", 11.5f, Ui.TEXT2, false);
+        note.setPadding(0, ui.dp(8), 0, 0);
+        cc.addView(note);
+        c.addView(cc);
+        c.addView(ui.button("↻  Проверить заново", Ui.PRIMARY, false, () -> { obd.info = null; refresh(); }), ui.matchTop(12));
+        adapterGuide(c);
+    }
+
+    private void adapterGuide(LinearLayout c) {
+        c.addView(ui.label("Какие адаптеры подходят"));
+        LinearLayout g = ui.card();
+        g.addView(ui.text("• Любой ELM327, даже самая дешёвая копия: ошибки двигателя и стирание, живые данные, готовность, стоп-кадр, тест двигателя.\n"
+                + "• Все блоки, пробег в блоках, данные модели, состояние узлов, батарея гибрида — нужен адаптер с командами ATCRA, ATFCSH, ATFCSD, ATFCSM. "
+                + "Они есть у адаптеров на чипе STN (OBDLink) и у части ELM327; экран выше показывает, есть ли они у вашего.\n"
+                + "• Старые Toyota по K-line — лучше всего чип STN.\n"
+                + "• Подключение: Bluetooth, Bluetooth LE, Wi‑Fi и USB-кабель (через OTG).\n"
+                + "• Дорогие адаптеры умеют и вторую шину CAN (MS-CAN у Ford, SW-CAN у GM) — этого в приложении нет.", 13f, Ui.TEXT2, false));
+        c.addView(g);
+    }
+
+    // ============================== 3.7: тест двигателя по живым данным ==============================
+
+    /** Длительность шагов (мс); в автотестах — короче. */
+    static volatile int engineStepMs = 30000, enginePrepMs = 8000;
+
+    private String engineSummary() {
+        int bad = 0, warn = 0;
+        for (EngineTest.Finding f : engineFindings) {
+            if (f.level == 2) bad++;
+            else if (f.level == 1) warn++;
+        }
+        return bad + warn == 0 ? "✓ Скрытых неисправностей не найдено" : "Неисправностей: " + bad + ", обратить внимание: " + warn;
+    }
+
+    private void engineTestScreen() {
+        LinearLayout c = page("Тест двигателя", engineFindings != null ? "Заново" : null, () -> { engineFindings = null; refresh(); });
+        final int s = screen;
+        if (engineFindings != null) {
+            int bad = 0, warn = 0;
+            for (EngineTest.Finding f : engineFindings) {
+                if (f.level == 2) bad++;
+                else if (f.level == 1) warn++;
+            }
+            LinearLayout sum = ui.card();
+            sum.addView(ui.text(bad + warn == 0 ? "✓ Скрытых неисправностей не найдено" : "Найдено: неисправностей " + bad + ", обратить внимание " + warn,
+                    17f, bad > 0 ? Ui.RED : warn > 0 ? Ui.ORANGE : Ui.GREEN, true));
+            TextView n = ui.text("Это подсказка, что проверить, а не окончательный диагноз. Итог уже в отчёте.", 12.5f, Ui.TEXT2, false);
+            n.setPadding(0, ui.dp(6), 0, 0);
+            sum.addView(n);
+            c.addView(sum);
+            for (EngineTest.Finding f : engineFindings) {
+                int col = f.level == 2 ? Ui.RED : f.level == 1 ? Ui.ORANGE : Ui.GREEN;
+                LinearLayout card = ui.card();
+                card.setBackground(ui.rrStroke(Ui.SURFACE, Ui.alpha(col, 0x55), 16));
+                card.addView(ui.text((f.level == 2 ? "⛔ " : f.level == 1 ? "⚠ " : "✓ ") + f.title, 15f, col, true));
+                if (!f.detail.isEmpty()) {
+                    TextView d = ui.text(f.detail, 13f, Ui.TEXT2, false);
+                    d.setPadding(0, ui.dp(4), 0, 0);
+                    card.addView(d);
+                }
+                c.addView(card, ui.matchTop(8));
+            }
+            return;
+        }
+        LinearLayout intro = ui.card();
+        intro.addView(ui.text("Неисправности, которые ещё не дали ошибку", 16f, Ui.TEXT, true));
+        TextView it = ui.text("Подсос воздуха, топливо, лямбда-зонды, катализатор, зарядка, пропуски зажигания. Три шага по " + engineStepMs / 1000
+                + " секунд. Двигатель заведён и прогрет, машина стоит: P или нейтраль, ручник. У гибрида двигатель на стоянке может глохнуть — тогда тест будет неполным.", 13f, Ui.TEXT2, false);
+        it.setPadding(0, ui.dp(6), 0, 0);
+        intro.addView(it);
+        c.addView(intro);
+        LinearLayout stepCard = ui.card();
+        TextView title = ui.text("", 16f, Ui.PRIMARY, true);
+        TextView instr = ui.text("", 13.5f, Ui.TEXT, false);
+        instr.setPadding(0, ui.dp(6), 0, ui.dp(8));
+        TextView live = ui.text("—", 26f, Ui.TEXT, true);
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        bar.setProgressTintList(ColorStateList.valueOf(Ui.PRIMARY));
+        stepCard.addView(title);
+        stepCard.addView(instr);
+        stepCard.addView(live);
+        stepCard.addView(bar, ui.matchTop(8));
+        TextView skip = ui.button("Пропустить шаг", Ui.TEXT2, false, () -> engineSkip = true);
+        stepCard.addView(skip, ui.matchTop(10));
+        stepCard.setVisibility(View.GONE);
+        TextView start = ui.button("▶  Начать тест", Ui.GREEN, true, null);
+        start.setOnClickListener(v -> {
+            start.setVisibility(View.GONE);
+            stepCard.setVisibility(View.VISIBLE);
+            runEngineTest(s, c, stepCard, title, instr, live, bar);
+        });
+        c.addView(start, ui.matchTop(12));
+        c.addView(stepCard, ui.matchTop(12));
+    }
+
+    private void runEngineTest(int s, LinearLayout c, LinearLayout stepCard, TextView title, TextView instr, TextView live, ProgressBar bar) {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        engineStop = false;
+        final boolean demo = demoMode;
+        String[] how = {
+                "Не трогайте педали. Фары, печка, кондиционер — выключены.",
+                "Плавно нажмите газ и держите 2500 об/мин. Шаг идёт, пока обороты в пределах 2200–2800.",
+                "Отпустите газ. Включите фары, обогрев заднего стекла и вентилятор печки на максимум — проверка генератора под нагрузкой."};
+        screenTask(s, c, stepCard, "Тест двигателя", () -> {
+            List<Integer> sup = supportedPids != null ? supportedPids : Pids.supported(obd);
+            if (supportedPids == null) ui(() -> supportedPids = sup);
+            EngineTest.Data d = new EngineTest.Data();
+            try {
+                for (int ph = 0; ph < 3; ph++) {
+                    final int fph = ph;
+                    engineSkip = false;
+                    onScreen(s, () -> {
+                        title.setText("Шаг " + (fph + 1) + " из 3 · " + EngineTest.PHASES[fph]);
+                        instr.setText(how[fph]);
+                        bar.setProgress(0);
+                    });
+                    if (demo) SimObd.holdRpm = ph == EngineTest.REV ? 2500 : 750;
+                    if (ph > 0) {
+                        long until = System.currentTimeMillis() + enginePrepMs;
+                        while (System.currentTimeMillis() < until && !engineSkip && !engineStop && screen == s) {
+                            long left = (until - System.currentTimeMillis() + 999) / 1000;
+                            onScreen(s, () -> live.setText("Начну через " + left + " с"));
+                            Thread.sleep(250);
+                        }
+                    }
+                    long got = 0, last = System.currentTimeMillis(), giveUp = last + engineStepMs * 3L;
+                    while (got < engineStepMs && !engineSkip && !engineStop && screen == s && System.currentTimeMillis() < giveUp) {
+                        Map<Integer, Double> v = EngineTest.sample(obd, sup);
+                        long now = System.currentTimeMillis();
+                        Double rpm = v.get(0x0C);
+                        boolean ok = ph != EngineTest.REV || (rpm != null && rpm >= 2200 && rpm <= 2800);
+                        if (ok) {
+                            for (Map.Entry<Integer, Double> e : v.entrySet()) d.add(ph, e.getKey(), e.getValue());
+                            got += now - last;
+                        }
+                        last = now;
+                        Double cool = v.get(0x05), volt = v.get(0x42);
+                        String txt = (rpm != null ? String.format(Locale.ROOT, "%.0f об/мин", rpm) : "обороты —")
+                                + (cool != null ? String.format(Locale.ROOT, " · %.0f °C", cool) : "")
+                                + (volt != null ? String.format(Locale.ROOT, " · %.1f В", volt) : "");
+                        final int prog = (int) Math.min(1000, got * 1000 / engineStepMs);
+                        final boolean inRange = ok;
+                        onScreen(s, () -> {
+                            live.setText(txt);
+                            live.setTextColor(inRange ? Ui.TEXT : Ui.ORANGE);
+                            bar.setProgress(prog);
+                        });
+                    }
+                    if (engineStop || screen != s) return;
+                }
+                onScreen(s, () -> {
+                    title.setText("Самопроверки блока");
+                    instr.setText("Можно отпустить газ и выключить фары и печку. Читаю счётчики пропусков зажигания…");
+                    live.setText("…");
+                });
+                if (obd.can) EngineTest.misfires(obd, d);
+            } finally {
+                if (demo) SimObd.holdRpm = 0;
+            }
+            List<EngineTest.Finding> res = EngineTest.analyze(d);
+            AppLog.log("Тест двигателя: " + res.size() + " пунктов");
+            onScreen(s, () -> {
+                engineFindings = res;
+                refresh();
+            });
+        });
+    }
+
     // ============================== живые данные ==============================
 
     private static final int[] DEFAULT_LIVE = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x10, 0x0B, 0x0F, 0x42, 0x06, 0x07, 0x5C, 0x2F};
@@ -1040,8 +1509,10 @@ public class MainActivity extends Activity {
         }
         liveRunning = true;
         sessionAnomalies.clear();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // 3.7: слежение — экран не гаснет
         worker.submit(() -> {
             AnomalyDetector detector = new AnomalyDetector();
+            Set<String> seen = new HashSet<>();
             boolean first = true;
             try {
                 while (liveRunning && screen == s && obd != null) {
@@ -1067,6 +1538,9 @@ public class MainActivity extends Activity {
                     first = false;
                     List<String> warns = detector.update(vals, System.currentTimeMillis());
                     sessionAnomalies.addAll(warns);
+                    boolean fresh = false;
+                    for (String x : warns) if (seen.add(x)) fresh = true;
+                    if (fresh) vibrate();   // 3.7: новое замечание — сигнал, чтобы заметить в дороге
                     StringBuilder w = new StringBuilder();
                     for (String x : warns) w.append("⚠ ").append(x).append("\n");
                     String wt = w.toString().trim();
@@ -1344,6 +1818,7 @@ public class MainActivity extends Activity {
         condition = null;
         hv = null;
         sectionValues.clear();
+        engineFindings = null;
     }
 
     private Garage.Car car() {
@@ -1614,6 +2089,7 @@ public class MainActivity extends Activity {
             c.addView(klineCard("Состояние узлов"));
             return;
         }
+        if (adapterBlocks(c)) return;
         if (modelFile() == null) {
             c.addView(needModelCard("Состояние узлов"));
             return;
@@ -1664,6 +2140,7 @@ public class MainActivity extends Activity {
             c.addView(klineCard("Проверка батареи"));
             return;
         }
+        if (adapterBlocks(c)) return;
         String file = modelFile();
         if (file == null) {
             c.addView(needModelCard("Батарея гибрида"));
@@ -1731,6 +2208,7 @@ public class MainActivity extends Activity {
             c.addView(klineCard("Данные модели"));
             return;
         }
+        if (adapterBlocks(c)) return;
         String file = modelFile();
         if (file == null) {
             c.addView(needModelCard("Данные модели"));
@@ -1775,6 +2253,7 @@ public class MainActivity extends Activity {
         LinearLayout c = page(ModelData.pathRu(path), sectionValues.containsKey(path) ? "Обновить" : null,
                 () -> { sectionValues.remove(path); refresh(); });
         final int s = screen;
+        if (adapterBlocks(c)) return;
         List<ModelData.Value> vals = sectionValues.get(path);
         if (vals == null) {
             LinearLayout prog = progressCard(s, "Читаю раздел с машины…");
@@ -1997,6 +2476,7 @@ public class MainActivity extends Activity {
     private void allModulesScreen() {
         LinearLayout c = page("Все блоки", modules != null ? "Обновить" : null, () -> { modules = null; refresh(); });
         final int s = screen;
+        if (adapterBlocks(c)) return;
         if (obd != null && !obd.can) {
             LinearLayout e = ui.card();
             e.addView(ui.text("У этой машины старая шина K-line", 16f, Ui.TEXT, true));
@@ -2381,6 +2861,8 @@ public class MainActivity extends Activity {
         if (mileage != null) sb.append("\n").append(Checks.mileageReport(mileage));
         if (condition != null) sb.append("\n").append(Checks.conditionReport(condition));
         if (hv != null) sb.append("\n").append(Checks.hvReport(hv));
+        if (engineFindings != null) sb.append("\n").append(EngineTest.report(engineFindings));
+        if (obd != null && obd.info != null && !demoMode) sb.append("\nАдаптер: ").append(obd.info.name()).append(" (").append(obd.transport).append(")\n");
         return sb.toString();
     }
 
@@ -2537,6 +3019,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         liveRunning = false;
+        engineStop = true;
+        if (usbReceiver != null) {
+            try {
+                unregisterReceiver(usbReceiver);
+            } catch (RuntimeException e) {
+                AppLog.log("USB: приёмник уже снят: " + e);
+            }
+        }
         if (obd != null) obd.close();
         worker.shutdownNow();
         super.onDestroy();

@@ -17,6 +17,8 @@ final class SimObd extends ObdConnection {
     static volatile int delayMs = 25;
     /** 3.5: модель из базы OBDb, по которой демо-машина отвечает на команды марки (null — только стандарт). */
     static volatile String modelFile = null;
+    /** 3.7: тест двигателя в демо — машина стоит и держит эти обороты (0 — обычная поездка по кругу). */
+    static volatile int holdRpm = 0;
     private java.util.Map<String, String> synth;   // пауза ответа, как у настоящего адаптера; в автотестах 0
     private final long start = System.currentTimeMillis();
     private final Random rnd = new Random();
@@ -40,6 +42,7 @@ final class SimObd extends ObdConnection {
     }
 
     private double speed() {
+        if (holdRpm > 0) return 0;
         double t = t();
         if (t < 5) return 0;
         if (t < 15) return (t - 5) * 11;
@@ -48,11 +51,13 @@ final class SimObd extends ObdConnection {
     }
 
     private boolean accel() {
+        if (holdRpm > 0) return false;
         double t = t();
         return t >= 5 && t < 15;
     }
 
     private double rpm() {
+        if (holdRpm > 0) return holdRpm + rnd.nextInt(40) - 20;
         double v = speed();
         double base = v == 0 ? 800 : 1200 + v * 22 + (accel() ? 900 : 0);
         return base + rnd.nextInt(40) - 20;
@@ -74,9 +79,10 @@ final class SimObd extends ObdConnection {
     private String pidData(int pid, boolean snap) {
         double v = snap ? 72 : speed();
         double r = snap ? 2450 : rpm();
-        double cool = snap ? 92 : Math.min(90, 40 + elapsed() / 3);
+        double cool = snap ? 92 : holdRpm > 0 ? 90 : Math.min(90, 40 + elapsed() / 3);
+        boolean idleHold = holdRpm > 0 && holdRpm < 1500;
         switch (pid) {
-            case 0x00: return "BE3F8013";
+            case 0x00: return "BE3FA813";   // 3.7: + 13 (где лямбда-зонды) и 15 (задний зонд б1д2)
             case 0x20: return "8002A011";
             case 0x40: return "440C8015";
             case 0x60: return "00000001";
@@ -86,8 +92,11 @@ final class SimObd extends ObdConnection {
             case 0x03: return hex(0x02, 0x00);
             case 0x04: return hex((int) ((snap ? 65 : accel() ? 70 : v > 0 ? 30 : 20) * 255 / 100));
             case 0x05: return hex((int) cool + 40);
+            // 3.7: подсос воздуха (вяжется с ошибкой P0171): на холостом длинная коррекция +14 %, на 2500 об/мин выравнивается
             case 0x06: return hex(128 + (snap ? 15 : rnd.nextInt(6) - 3));
-            case 0x07: return hex(128 + (snap ? 12 : 6));
+            case 0x07: return hex(128 + (snap ? 12 : idleHold ? 18 : holdRpm > 0 ? 3 : 6));
+            case 0x13: return hex(0x03);
+            case 0x15: return hex((int) ((0.68 + (rnd.nextInt(7) - 3) / 100.0) * 200), 0xFF);   // катализатор цел: задний зонд ровный
             case 0x0B: return hex(accel() ? 95 : v > 0 ? 45 : 32);
             case 0x0C: { int x = (int) (r * 4); return hex(x >> 8, x); }
             case 0x0D: return hex((int) v);
@@ -168,6 +177,8 @@ final class SimObd extends ObdConnection {
             if (c.equals("ATDP")) return "AUTO, ISO 15765-4 (CAN 11/500) — демо-машина";
             if (c.equals("ATDPN")) return "A6";
             if (c.equals("ATI") || c.equals("ATZ")) return "ELM327 v1.5 (демо-машина)";
+            if (c.equals("AT@1")) return "OBDII to RS232 Interpreter";
+            if (c.startsWith("ST")) return "?";   // демо — обычный ELM327, без чипа STN
             return "OK";
         }
         String m = module(c);

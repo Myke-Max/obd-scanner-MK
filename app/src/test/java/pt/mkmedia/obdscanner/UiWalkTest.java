@@ -200,6 +200,7 @@ public class UiWalkTest {
                 {"garageScreen", "Гараж", "Добавить машину"},
                 {"modelPickScreen", "Модель в базе", "Модель"},
                 {"settingsScreen", "Настройки", "Telegram"},
+                {"adapterScreen", "Адаптер", "Что работает с этим адаптером"},
         };
         int n = 4;
         for (String[] sc : screens) {
@@ -227,6 +228,20 @@ public class UiWalkTest {
         assertTrue(dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString().equals("Перевести"));
         shotView(String.format("%02d_dtc_dialog", n++), dlg.getWindow().getDecorView());
         dlg.dismiss();
+        back();
+        // 3.7: тест двигателя по живым данным (шаги укорочены)
+        MainActivity.engineStepMs = 2500;
+        MainActivity.enginePrepMs = 300;
+        go("engineTestScreen");
+        waitText(5000, "Начать тест");
+        View startBtn = find(a.findViewById(android.R.id.content), "▶  Начать тест");
+        assertTrue("нет кнопки «Начать тест»", startBtn != null);
+        startBtn.performClick();
+        idle(1500);
+        shot(String.format("%02d_engine_test_running", n++));
+        t = waitText(90000, "Найдено:", "Скрытых неисправностей не найдено");
+        shot(String.format("%02d_engine_test_result", n++));
+        assertTrue(t, t.contains("Бедная смесь на холостом") && t.contains("Катализатор работает"));
         back();
         // раздел данных модели
         go("modelDataScreen");

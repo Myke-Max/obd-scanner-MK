@@ -75,6 +75,8 @@ final class ServiceGuide {
         final String name;
         final boolean pass;
         final String detail;
+        /** 3.7: номер проверки, теста и значение — для подсчёта пропусков по цилиндрам (MID A2–AD). */
+        int mid, tid, value;
 
         Test(String name, boolean pass, String detail) {
             this.name = name;
@@ -140,8 +142,12 @@ final class ServiceGuide {
                         max = (short) max;
                     }
                     boolean pass = val >= min && val <= max;
-                    out.add(new Test(midName(mid) + String.format(Locale.ROOT, " · тест %02X", tid), pass,
-                            "значение " + val + ", допуск " + min + "…" + max));
+                    Test t = new Test(midName(mid) + String.format(Locale.ROOT, " · тест %02X", tid), pass,
+                            "значение " + val + ", допуск " + min + "…" + max);
+                    t.mid = mid;
+                    t.tid = tid;
+                    t.value = val;
+                    out.add(t);
                 }
             }
         }
