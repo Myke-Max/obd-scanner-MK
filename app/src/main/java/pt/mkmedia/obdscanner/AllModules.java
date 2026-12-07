@@ -31,6 +31,8 @@ final class AllModules {
         String ddtName = "";
         boolean kwp;
         boolean refused;
+        /** 3.9: причина отказа (ISO 14229), "" — нет. */
+        String refuseWhy = "";
         final List<Fault> faults = new ArrayList<>();
 
         Module(int tx, int rx) {
@@ -175,7 +177,10 @@ final class AllModules {
             }
             return;
         }
-        if (r != null && r.size() >= 3 && r.get(0) == 0x7F) m.refused = true;
+        if (r != null && r.size() >= 3 && r.get(0) == 0x7F) {
+            m.refused = true;
+            m.refuseWhy = EcuScanner.nrcRu(r.get(2));
+        }
     }
 
     /** Стереть ошибки блока. Возвращает null при успехе или причину. */
@@ -224,7 +229,7 @@ final class AllModules {
         int total = 0;
         for (Module m : mods) {
             sb.append(m.title()).append(" [").append(m.id()).append("]: ");
-            if (m.faults.isEmpty()) sb.append(m.refused ? "чтение ошибок не дал\n" : "ошибок нет\n");
+            if (m.faults.isEmpty()) sb.append(m.refused ? "чтение ошибок не дал" + (m.refuseWhy.isEmpty() ? "" : " (" + m.refuseWhy + ")") + "\n" : "ошибок нет\n");
             else {
                 sb.append("ошибок ").append(m.faults.size()).append("\n");
                 for (Fault f : m.faults) {

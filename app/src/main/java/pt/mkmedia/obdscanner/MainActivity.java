@@ -2850,7 +2850,7 @@ public class MainActivity extends Activity {
             c.addView(ui.label(m.title() + " · " + m.id()));
             LinearLayout card = ui.card();
             if (m.faults.isEmpty()) {
-                card.addView(ui.text(m.refused ? "Блок не дал прочитать ошибки" : "✓ Ошибок нет", 14f, m.refused ? Ui.TEXT2 : Ui.GREEN, false));
+                card.addView(ui.text(m.refused ? "Блок не дал прочитать ошибки" + (m.refuseWhy.isEmpty() ? "" : ": " + m.refuseWhy) : "✓ Ошибок нет", 14f, m.refused ? Ui.TEXT2 : Ui.GREEN, false));
             } else {
                 for (AllModules.Fault f : m.faults) {
                     LinearLayout fr = ui.hbox();

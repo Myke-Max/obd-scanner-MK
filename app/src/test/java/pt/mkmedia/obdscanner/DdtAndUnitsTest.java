@@ -49,6 +49,20 @@ public class DdtAndUnitsTest {
     }
 
     @Test
+    public void refusalReason() throws Exception {
+        assertEquals("доступ закрыт (нужен заводской доступ)", EcuScanner.nrcRu(0x33));
+        assertEquals("код отказа 5A", EcuScanner.nrcRu(0x5A));
+        // блок отвечает, но ошибки читать не даёт: UDS «вне диапазона», KWP «служба не поддерживается»
+        List<AllModules.Module> m = AllModules.scan(new FakeObd().on("7B0", "3E00", "7E00").on("7B0", "1902FF", "7F1931")
+                .on("7B0", "1800FF00", "7F1811"), false, "", "");
+        AllModules.Module x = null;
+        for (AllModules.Module k : m) if (k.tx == 0x7B0) x = k;
+        assertTrue(x != null && x.refused);
+        assertEquals("запрос вне допустимого диапазона", x.refuseWhy);
+        assertTrue(AllModules.report(m, "").contains("вне допустимого диапазона"));
+    }
+
+    @Test
     public void mode06Units() throws Exception {
         Mode06Units.Uas mv = Mode06Units.get(0x0A);
         assertEquals(366.0, mv.apply(3000), 0.01);                       // 0,122 мВ на единицу

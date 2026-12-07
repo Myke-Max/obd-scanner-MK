@@ -313,6 +313,48 @@ public final class EcuScanner {
 
     /** Отправляет UDS-запрос и собирает ответ (в т.ч. многострочный). null = нет ответа. */
     static List<Integer> udsRequest(ObdConnection obd, String cmd, int timeout) throws IOException {
+        List<Integer> r = udsOnce(obd, cmd, timeout);
+        // 3.9: блок ответил только «занят, подождите» (7F xx 78) — настоящий ответ не успел; спросить ещё раз, ждать дольше
+        if (r != null && r.size() == 3 && r.get(0) == 0x7F && r.get(2) == 0x78) {
+            AppLog.log("Блок занят (7F " + String.format(Locale.ROOT, "%02X", r.get(1)) + " 78) — повторяю запрос " + cmd);
+            r = udsOnce(obd, cmd, Math.max(timeout * 2, 5000));
+        }
+        return r;
+    }
+
+    /** 3.9: причина отказа блока по ISO 14229 (байт после 7F xx), по-русски. */
+    static String nrcRu(int code) {
+        switch (code) {
+            case 0x10: return "общий отказ";
+            case 0x11: return "блок не знает эту службу";
+            case 0x12: return "блок не знает эту функцию службы";
+            case 0x13: return "неверная длина запроса";
+            case 0x14: return "ответ слишком длинный";
+            case 0x21: return "блок занят — повторите позже";
+            case 0x22: return "условия не выполнены (например, зажигание, обороты, скорость)";
+            case 0x24: return "неверная последовательность запросов";
+            case 0x25: return "нет ответа от подсети";
+            case 0x26: return "выполнению мешает неисправность";
+            case 0x31: return "запрос вне допустимого диапазона";
+            case 0x33: return "доступ закрыт (нужен заводской доступ)";
+            case 0x35: return "неверный ключ доступа";
+            case 0x36: return "превышено число попыток доступа";
+            case 0x37: return "не истекла пауза после попыток доступа";
+            case 0x78: return "занят, ответ позже";
+            case 0x7E: return "функция недоступна в этом режиме";
+            case 0x7F: return "служба недоступна в этом режиме";
+            case 0x81: return "обороты слишком высокие";
+            case 0x82: return "обороты слишком низкие";
+            case 0x83: return "двигатель работает (нужно заглушить)";
+            case 0x84: return "двигатель не работает (нужно завести)";
+            case 0x88: return "скорость слишком высокая";
+            case 0x92: return "напряжение слишком высокое";
+            case 0x93: return "напряжение слишком низкое";
+            default: return String.format(Locale.ROOT, "код отказа %02X", code);
+        }
+    }
+
+    private static List<Integer> udsOnce(ObdConnection obd, String cmd, int timeout) throws IOException {
         String raw = obd.send(cmd, timeout);
         if (raw == null) return null;
         String u = raw.toUpperCase(Locale.ROOT);
