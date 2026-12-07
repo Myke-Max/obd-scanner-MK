@@ -40,6 +40,14 @@ public class DtcDatabaseTest {
     }
 
     @Test
+    public void vagCodesFromJseobd() {
+        // 3.9.2: коды VAG, которых не было в базе Wal33D (jseobd, MIT)
+        assertEquals("Cooling system malfunction", DtcDatabase.english("P1296", "Volkswagen"));
+        assertEquals("Cooling system malfunction", DtcDatabase.english("P1296", "Skoda"));
+        assertNull(DtcDatabase.english("P1296", "Toyota"));
+    }
+
+    @Test
     public void standardRules() {
         assertTrue(DtcDatabase.standard("P0420"));
         assertTrue(DtcDatabase.standard("P2002"));

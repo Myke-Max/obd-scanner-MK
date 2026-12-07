@@ -289,7 +289,7 @@ public final class DtcDatabase {
 
     // ---------------- 3.6: открытая база кодов (github.com/Wal33D/dtc-database, MIT), по-английски ----------------
 
-    static final String EN_SOURCE = "github.com/Wal33D/dtc-database, MIT";
+    static final String EN_SOURCE = "github.com/Wal33D/dtc-database и github.com/statictoad/jseobd, MIT";
     /** код → строки «МАРКА\tописание». */
     private static Map<String, List<String[]>> en;
 
