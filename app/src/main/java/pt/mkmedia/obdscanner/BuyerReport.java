@@ -146,7 +146,12 @@ final class BuyerReport {
 
         Pager(String footer) {
             this.footer = footer;
-            next();
+            try {
+                next();
+            } catch (RuntimeException e) {
+                doc.close();
+                throw e;
+            }
         }
 
         void next() {
@@ -191,7 +196,7 @@ final class BuyerReport {
     }
 
     static void writePdf(File out, String car, String meta, List<Line> lines, String details, String footer) throws IOException {
-        Pager pg = new Pager(footer);
+        Pager pg = new Pager(footer);   // если создать страницу не вышло — документ закрывается в самом Pager
         try {
             pg.para("Отчёт о проверке машины", paint(20, Color.BLACK, true), 4);
             pg.para(car, paint(14, Color.BLACK, true), 2);

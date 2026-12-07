@@ -305,6 +305,7 @@ public class UiWalkTest {
         java.lang.reflect.Method wp = MainActivity.class.getDeclaredMethod("writeBuyerPdf");
         wp.setAccessible(true);
         java.io.File pdf = (java.io.File) wp.invoke(a);
+        if (pdf == null) System.out.println("ЖУРНАЛ:\n" + AppLog.read(4000));
         assertTrue("PDF не собрался", pdf != null && pdf.length() > 1000);
         System.out.println("PDF " + pdf.getName() + " " + pdf.length());
         // раздел данных модели
