@@ -128,7 +128,7 @@ public class UiWalkTest {
     @Test
     public void walkAllScreensWithDemoCar() throws Exception {
         LiveRelay.disabled = true;
-        SimObd.delayMs = 0;
+        SimObd.delayMs = 8;   // как адаптер: без задержки «живые данные» заваливали экран обновлениями и тест не мог дождаться паузы
         a = Robolectric.buildActivity(MainActivity.class).setup().get();
         idle(300);
         assertTrue(text().contains("OBD Scanner"));

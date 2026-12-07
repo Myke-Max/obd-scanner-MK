@@ -369,10 +369,12 @@ final class ModelData {
     static final Pattern ODO = p("odometer|odo\\b|_odo");
     static final Pattern EVENT = p("event|last|ago|adaptation|warning|activation|reading|at |when|occurr|record");
     static final Pattern BATTERY_DISCONNECT = p("battery (cable )?disconnect|since (last )?battery|battery clear");
-    static final Pattern DPF = p("soot|particulate|\\bdpf\\b|regenerat");
+    // 3.5: «regenerat» без уточнения ловил рекуперативное торможение гибридов — только фильтр/сажа
+    static final Pattern DPF = p("soot|particulate|\\bdpf\\b|\\bfap\\b|(filter|dpf|pm) regenerat|regeneration (count|distance|status|request|interval|time)");
+    static final Pattern NOT_DPF = p("brak|motor|torque|regenerative");
     static final Pattern INJECTOR = p("injector|injection (quantity|correction|volume)|injection amount");
     static final Pattern OIL = p("oil life|oil change|oil quality|oil level|oil deterior|oil dilution|engine oil temp|oil temperature");
-    static final Pattern SERVICE = p("service|maintenance|inspection");
+    static final Pattern SERVICE = p("service (interval|due|reminder|distance|days|remaining)|next service|until service|maintenance (interval|due|remaining|reminder)|oil service|inspection (interval|due|remaining)");
     static final Pattern TRANSMISSION = p("transmission fluid|trans(mission)? (oil|fluid) temp|atf|clutch temp|gearbox temp");
     static final Pattern BRAKES = p("brake pad|pad wear|pad thickness|brake fluid");
     static final Pattern GLOW = p("glow plug");
@@ -409,14 +411,15 @@ final class ModelData {
     static boolean inTopic(String topic, Sig s) {
         String n = s.name;
         switch (topic) {
-            case "dpf": return s.path.startsWith("Engine.DPF") || DPF.matcher(n).find();
+            case "dpf": return s.path.startsWith("Engine.DPF") || (DPF.matcher(n).find() && !NOT_DPF.matcher(n).find());
             case "inj": return INJECTOR.matcher(n).find();
             case "oil": return OIL.matcher(n).find() || (SERVICE.matcher(n).find() && !ODO.matcher(n).find())
                     || s.metric.equals("engineOilTemperature");
             case "trans": return s.metric.equals("transmissionFluidTemperature") || s.metric.equals("gear")
                     || s.metric.equals("gearSelector") || TRANSMISSION.matcher(n).find();
-            case "bat12": return s.metric.equals("starterBatteryVoltage") || (s.path.equals("Electrical") && s.unit.equals("volts"))
-                    || p("12 ?v|alternator|generator|charging (voltage|current)|auxiliary battery").matcher(n).find();
+            case "bat12": return !isHvCell(s) && !p("\\bhv\\b|traction|high.voltage|cell").matcher(n).find()
+                    && (s.metric.equals("starterBatteryVoltage") || (s.path.equals("Electrical") && s.unit.equals("volts"))
+                    || p("(?<!#)\\b12 ?v\\b|alternator|generator|charging (voltage|current)|auxiliary battery|\\bb\\+ battery").matcher(n).find());
             case "tires": return s.path.startsWith("Tires") || (TPMS.matcher(n).find() && (s.unit.equals("kilopascal")
                     || s.unit.equals("psi") || s.unit.equals("bars")));
             case "brakes": return BRAKES.matcher(n).find();
@@ -436,7 +439,8 @@ final class ModelData {
                 {"Doors", "Двери"}, {"Lights", "Свет"}, {"Orientation", "Датчики положения"}, {"Drivetrain", "Привод"},
                 {"Seatbelts", "Ремни безопасности"}, {"Electrical", "Электрика"}, {"Stats", "Статистика"},
                 {"Cruise control", "Круиз-контроль"}, {"Fluids", "Жидкости"}, {"Clocks", "Часы"}, {"ADAS", "Помощники водителя"},
-                {"Audio", "Аудио"}, {"Brakes", "Тормоза"}, {"Steering", "Рулевое управление"}};
+                {"Audio", "Аудио"}, {"Brakes", "Тормоза"}, {"Steering", "Рулевое управление"}, {"Details", "Подробности"},
+                {"Safety", "Безопасность"}, {"Body", "Кузов"}, {"Infotainment", "Мультимедиа"}, {"Powertrain", "Силовая установка"}};
         for (String[] a : x) PATHS.put(a[0], a[1]);
     }
 
@@ -450,6 +454,13 @@ final class ModelData {
             if (top != null) return top + " · " + path.substring(dot + 1);
         }
         return path;
+    }
+
+    /** «1 показатель», «3 показателя», «5 показателей». */
+    static String plural(int n, String one, String few, String many) {
+        int m10 = n % 10, m100 = n % 100;
+        String w = m10 == 1 && m100 != 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+        return n + " " + w;
     }
 
     /** Разделы модели (путь → число показателей) для экрана «Данные модели». */

@@ -173,6 +173,21 @@ final class Odometer {
         return v;
     }
 
+    /** Русские названия пробега из базы (там — по-английски). */
+    static String nameRu(String n) {
+        String l = n.toLowerCase(Locale.ROOT);
+        if (l.contains("cluster's unit")) return "Пробег (единицы приборки)";
+        if (l.contains("instrument") || l.contains("cluster") || l.contains("ipc")) return "Пробег, приборная панель";
+        if (l.contains("transmission") || l.contains("gearbox")) return "Пробег, коробка передач";
+        if (l.contains("brake") || l.contains("abs")) return "Пробег, блок ABS";
+        if (l.contains("engine") || l.contains("pcm") || l.contains("ecm")) return "Пробег, блок двигателя";
+        if (l.contains("body") || l.contains("bcm")) return "Пробег, кузовной блок";
+        if (l.contains("gateway")) return "Пробег, шлюз";
+        if (l.contains("vehicle")) return "Пробег автомобиля";
+        if (l.equals("odometer") || l.equals("odometers") || l.startsWith("odometer,")) return "Пробег";
+        return n;
+    }
+
     private static void select(ObdConnection obd, String tx, String rx) throws IOException {
         obd.send("ATSH " + tx, 1000);
         obd.send("ATCRA " + rx, 1000);
@@ -246,8 +261,7 @@ final class Odometer {
                 StringBuilder note = new StringBuilder();
                 double km = decode(c, payload, note);
                 if (!plausible(km)) continue;
-                String src = "OBDb: " + (c.models.isEmpty() ? "" : c.models.get(0) + (c.models.size() > 1 ? " и др." : ""));
-                out.add(new Reading(c.h, c.n, src, km, note.toString()));
+                out.add(new Reading(c.h, nameRu(c.n), "база OBDb", km, note.toString()));
             }
         } finally {
             obd.logTraffic = prevLog;

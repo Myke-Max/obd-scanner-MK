@@ -265,6 +265,8 @@ final class SimObd extends ObdConnection {
             double mid = s.min != null && s.max != null ? (s.min + s.max) / 2 : 3.7;
             return mid * (1 + ((cell * 7) % 5 - 2) * 0.002);    // разброс ±0,4 %
         }
+        if (s.unit.equals("volts") && (n.contains("hv") || n.contains("traction") || n.contains("high voltage"))) return 210;
+        if (n.contains("torque") || n.contains("current") || n.contains("request")) return s.min != null ? Math.max(s.min, 0) : 0;
         switch (s.unit) {
             case "percent": return 82;
             case "celsius": return 45;

@@ -167,4 +167,32 @@ public class ModelDataTest {
         assertNotNull(Checks.mileageReport(mil));
         SimObd.modelFile = null;
     }
+
+    /** Регрессия по снимкам 07.12: в темы не попадает чужое (рекуперация, контактор, ячейка №12). */
+    @Test
+    public void topicsDoNotCatchWrongSignals() throws Exception {
+        int checked = 0;
+        for (Map.Entry<String, List<String[]>> e : ModelData.index().entrySet()) {
+            for (String[] m : e.getValue()) {
+                for (ModelData.Sig s : ModelData.load(m[1]).signals(0)) {
+                    String n = s.name.toLowerCase();
+                    if (ModelData.inTopic("dpf", s)) {
+                        assertFalse(m[1] + ": " + s.name, n.contains("regenerative") || n.contains("brak"));
+                    }
+                    if (ModelData.inTopic("bat12", s)) {
+                        assertFalse(m[1] + ": " + s.name, n.contains("cell") || ModelData.isHvCell(s));
+                    }
+                    if (ModelData.inTopic("oil", s)) {
+                        assertFalse(m[1] + ": " + s.name, n.contains("contactor") || n.equals("inspection mode"));
+                    }
+                    checked++;
+                }
+            }
+        }
+        assertTrue(checked > 100000);
+        assertEquals("1 показатель", ModelData.plural(1, "показатель", "показателя", "показателей"));
+        assertEquals("3 показателя", ModelData.plural(3, "показатель", "показателя", "показателей"));
+        assertEquals("11 показателей", ModelData.plural(11, "показатель", "показателя", "показателей"));
+        assertEquals("Пробег (единицы приборки)", Odometer.nameRu("Odometer, in the cluster's unit"));
+    }
 }

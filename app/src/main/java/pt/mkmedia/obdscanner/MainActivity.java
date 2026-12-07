@@ -225,23 +225,27 @@ public class MainActivity extends Activity {
         top.addView(ui.badge("🚗", Ui.PRIMARY, 52));
         LinearLayout tx = ui.vbox();
         tx.setPadding(ui.dp(14), 0, 0, 0);
-        tx.addView(ui.text(car != null ? car.title() : "Выберите машину", 19f, Ui.TEXT, true));
-        String sub = car != null ? car.subtitle() : "Гараж: добавьте машину вручную или по VIN";
+        tx.addView(ui.text(demoMode ? "Демо-машина" : car != null ? car.title() : "Выберите машину", 19f, Ui.TEXT, true));
+        String sub = demoMode ? DEMO_MAKE + " " + DEMO_MODEL + " · " + DEMO_YEAR + " · эмулятор, не настоящая машина"
+                : car != null ? car.subtitle() : "Гараж: добавьте машину вручную или по VIN";
         tx.addView(ui.text(sub.isEmpty() ? "Нажмите, чтобы указать год и топливо" : sub, 12.5f, Ui.TEXT2, false));
         top.addView(tx, Ui.weight(1));
         top.addView(ui.text("›", 24f, Ui.TEXT2, false));
         carCard.addView(top);
-        if (car != null) {
+        if (car != null || demoMode) {
             LinearLayout chips = ui.hbox();
             chips.setPadding(0, ui.dp(10), 0, 0);
-            TextView sup = ui.chip("Что поддерживается ›", Ui.GREEN);
-            sup.setOnClickListener(v -> showSupport(car));
-            chips.addView(sup);
+            if (car != null && !demoMode) {
+                TextView sup = ui.chip("Что поддерживается ›", Ui.GREEN);
+                sup.setOnClickListener(v -> showSupport(car));
+                chips.addView(sup);
+            }
             String file = modelFile();
             TextView mdl = ui.chip(file != null ? "📚 " + ModelData.titleOf(file) : "📚 Модель в базе ›", file != null ? Ui.CYAN : Ui.ORANGE);
-            mdl.setOnClickListener(v -> go(this::modelPickScreen));
             LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-2, -2);
-            mp.leftMargin = ui.dp(8);
+            mp.leftMargin = chips.getChildCount() > 0 ? ui.dp(8) : 0;
+            if (!demoMode) mdl.setOnClickListener(v -> go(this::modelPickScreen));
+            else mdl.setOnClickListener(null);
             chips.addView(mdl, mp);
             carCard.addView(chips);
         }
@@ -1736,7 +1740,7 @@ public class MainActivity extends Activity {
                 for (Map.Entry<String, Integer> e : secs.entrySet()) {
                     String path = e.getKey();
                     List<ModelData.Value> got = sectionValues.get(path);
-                    String sub = e.getValue() + " показателей" + (got != null ? " · прочитано " + got.size() : "");
+                    String sub = ModelData.plural(e.getValue(), "показатель", "показателя", "показателей") + (got != null ? " · прочитано " + got.size() : "");
                     c.addView(ui.listRow(null, 0, ModelData.pathRu(path), sub, () -> {
                         sectionPath = path;
                         go(this::sectionScreen);
