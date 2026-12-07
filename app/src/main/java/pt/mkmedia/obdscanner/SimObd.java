@@ -183,7 +183,7 @@ final class SimObd extends ObdConnection {
             case "07": return dtcs(0x07);
             case "0A": return dtcs(0x0A);
             case "04": cleared = true; return "44";
-            case "0902": return "014\r0:4902014A5444\r1:4B42323055373933\r2:33313233343536";
+            case "0902": return "014\r0:4902014A5444\r1:4B423230553739\r2:33313233343536";
             case "0904": return "4904" + "01" + ascii("DEMO-CAL-0001");
             case "0906": return "4906" + "01" + "A1B2C3D4";
             case "090A": return "490A" + "01" + ascii("ECM-EngineControl");
