@@ -86,7 +86,7 @@ final class BuyerReport {
         } else {
             boolean w = !in.mileage.warnings.isEmpty();
             out.add(new Line(w ? BAD : in.mileage.current.isEmpty() ? NONE : OK, "Пробег и скрутка",
-                    in.mileage.verdict + (w ? " — " + String.join("; ", in.mileage.warnings) : "")));
+                    in.mileage.verdict.replaceFirst("^[✓⚠?✗]\\s*", "") + (w ? " — " + String.join("; ", in.mileage.warnings) : "")));
         }
         if (in.hvVerdict != null) {
             out.add(new Line(in.hvVerdict.startsWith("⚠") ? WARN : in.hvVerdict.startsWith("✓") ? OK : NONE, "Батарея гибрида",
