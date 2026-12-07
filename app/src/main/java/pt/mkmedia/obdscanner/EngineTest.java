@@ -270,7 +270,7 @@ final class EngineTest {
         double maf = mean(d.get(IDLE, 0x10));
         if (warm && engineL > 0 && !Double.isNaN(maf)) {
             double r = maf / engineL;
-            String nums = String.format(Locale.ROOT, "%.1f г/с при норме около %.1f г/с для %.1f л", maf, engineL, engineL);
+            String nums = String.format(Locale.ROOT, "%.1f г/с; для %.1f л допустимо примерно %.1f–%.1f г/с (около 1 г/с на литр)", maf, engineL, engineL * 0.6, engineL * 1.8);
             if (r < 0.6) out.add(new Finding(1, "Расход воздуха на холостом мал", nums
                     + ". Датчик расхода воздуха (MAF) занижает (загрязнён) или воздух подсасывается после него."));
             else if (r > 1.8) out.add(new Finding(1, "Расход воздуха на холостом велик", nums

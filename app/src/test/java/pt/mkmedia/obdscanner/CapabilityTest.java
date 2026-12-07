@@ -19,7 +19,7 @@ public class CapabilityTest {
         String t = text("Toyota", "Corolla", 2019, "Гибрид", 1.8);
         assertTrue(t, t.contains("Модель в базе: "));
         assertTrue(t, t.contains("Гибрид: двигатель на стоянке может сам глохнуть"));
-        assertTrue(t, t.contains("около 1.8 г/с для 1.8 л"));
+        assertTrue(t, t.contains("для 1.8 л примерно 1.1–3.2 г/с"));
         assertTrue(t, t.contains("Коды марки"));
         assertTrue(t, t.contains("✗ Изменение пробега — нет"));
     }
