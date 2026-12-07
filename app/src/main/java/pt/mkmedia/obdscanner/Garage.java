@@ -15,6 +15,8 @@ final class Garage {
 
     static final class Car {
         String id, make = "", model = "", fuel = "", vin = "";
+        /** 3.5: модель в базе OBDb (имя файла), "-" — «моей модели нет», "" — подобрать автоматически. */
+        String obdb = "";
         int year;
 
         String title() {
@@ -38,6 +40,7 @@ final class Garage {
             o.put("fuel", fuel);
             o.put("vin", vin);
             o.put("year", year);
+            o.put("obdb", obdb);
             return o;
         }
 
@@ -49,6 +52,7 @@ final class Garage {
             c.fuel = o.optString("fuel", "");
             c.vin = o.optString("vin", "");
             c.year = o.optInt("year", 0);
+            c.obdb = o.optString("obdb", "");
             return c;
         }
     }

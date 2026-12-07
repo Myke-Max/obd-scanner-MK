@@ -10,8 +10,8 @@ android {
         applicationId 'pt.mkmedia.obdscanner'
         minSdk 24
         targetSdk 34
-        versionCode 32
-        versionName '3.4.0'
+        versionCode 33
+        versionName '3.5.0'
         // Журнал на компьютер в реальном времени (LiveRelay). Ключ открыт по решению владельца (06.12.2026):
         // им можно только дописать строки в журнал на компьютере (файл не больше 2 МБ). Новый ключ — тот же в settings.env кросспостера.
         buildConfigField 'String', 'LIVE_LOG_URL', '"https://crosspost.mkmedia.app/obd/live"'
@@ -25,6 +25,7 @@ android {
     // 3.2.1: автотесты на поддельном адаптере (app/src/test) — без Android, на компьютере сборки
     testOptions {
         unitTests.returnDefaultValues = true
+        unitTests.includeAndroidResources = true   // 3.5: проход по экранам (Robolectric)
     }
 
     compileOptions {
@@ -60,6 +61,7 @@ dependencies {
     implementation 'com.google.android.material:material:1.11.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'   // настоящий org.json в автотестах (в Android он встроен)
+    testImplementation 'org.robolectric:robolectric:4.13'   // 3.5: экраны в среде Android без телефона
 }
 
 // 3.2.1: APK собирается только если прошли автотесты на поддельном адаптере; упавшие — подробно в журнале сборки
@@ -67,7 +69,7 @@ tasks.withType(Test).configureEach {
     testLogging {
         events "failed"
         exceptionFormat "full"
-        showStandardStreams false
+        showStandardStreams true   // 3.5: снимки экранов (строки SHOT) — в журнал сборки
     }
 }
 afterEvaluate {

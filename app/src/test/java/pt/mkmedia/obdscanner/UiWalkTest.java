@@ -1,0 +1,198 @@
+package pt.mkmedia.obdscanner;
+
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Looper;
+import android.util.Base64;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Method;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+/**
+ * 3.5: проход по всем экранам с демо-машиной в среде Android (Robolectric): каждый экран открывается, фоновая работа
+ * доходит до результата, приложение не падает. Снимки экранов печатаются в журнал сборки строками «SHOT имя часть base64»
+ * — их можно собрать и посмотреть, как выглядит приложение.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, qualifiers = "w400dp-h860dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class UiWalkTest {
+    private MainActivity a;
+
+    private void idle(long ms) throws InterruptedException {
+        long end = System.currentTimeMillis() + ms;
+        do {
+            shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(40);
+        } while (System.currentTimeMillis() < end);
+    }
+
+    private static void collect(View v, StringBuilder sb) {
+        if (v instanceof TextView) sb.append(((TextView) v).getText()).append('\n');
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collect(g.getChildAt(i), sb);
+        }
+    }
+
+    private String text() {
+        StringBuilder sb = new StringBuilder();
+        collect(a.findViewById(android.R.id.content), sb);
+        return sb.toString();
+    }
+
+    /** Ждать, пока на экране не появится один из текстов (или пройдёт время). */
+    private String waitText(long ms, String... any) throws InterruptedException {
+        long end = System.currentTimeMillis() + ms;
+        while (System.currentTimeMillis() < end) {
+            idle(150);
+            String t = text();
+            for (String x : any) if (t.contains(x)) return t;
+        }
+        return text();
+    }
+
+    private Object call(String name) throws Exception {
+        Method m = MainActivity.class.getDeclaredMethod(name);
+        m.setAccessible(true);
+        return m.invoke(a);
+    }
+
+    private void go(String screen) throws Exception {
+        Method go = MainActivity.class.getDeclaredMethod("go", Runnable.class);
+        go.setAccessible(true);
+        Method target = MainActivity.class.getDeclaredMethod(screen);
+        target.setAccessible(true);
+        go.invoke(a, (Runnable) () -> {
+            try {
+                target.invoke(a);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        idle(200);
+    }
+
+    private void back() throws InterruptedException {
+        a.onBackPressed();
+        idle(200);
+    }
+
+    /** Снимок: верхняя строка и всё содержимое экрана целиком (до 3000 точек). */
+    private void shot(String name) {
+        try {
+            ViewGroup root = (ViewGroup) ((ViewGroup) a.findViewById(android.R.id.content)).getChildAt(0);
+            View bar = root.getChildAt(0);
+            View content = ((ViewGroup) root.getChildAt(1)).getChildAt(0);
+            int w = 400;
+            int ws = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY);
+            int hs = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+            bar.measure(ws, hs);
+            content.measure(ws, hs);
+            int bh = bar.getMeasuredHeight(), ch = Math.min(3000, content.getMeasuredHeight());
+            bar.layout(0, 0, w, bh);
+            content.layout(0, 0, w, content.getMeasuredHeight());
+            Bitmap b = Bitmap.createBitmap(w, bh + ch, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            c.drawColor(Ui.BG);
+            bar.draw(c);
+            c.translate(0, bh);
+            content.draw(c);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.PNG, 100, bo);
+            String s = Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+            int part = 0;
+            for (int i = 0; i < s.length(); i += 6000) {
+                System.out.println("SHOT " + name + " " + (part++) + " " + s.substring(i, Math.min(s.length(), i + 6000)));
+            }
+            System.out.println("SHOT " + name + " END");
+        } catch (Throwable t) {
+            System.out.println("SHOT " + name + " FAILED " + t);
+        }
+    }
+
+    @Test
+    public void walkAllScreensWithDemoCar() throws Exception {
+        LiveRelay.disabled = true;
+        SimObd.delayMs = 0;
+        a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        idle(300);
+        assertTrue(text().contains("OBD Scanner"));
+        shot("01_home_disconnected");
+
+        call("connectDemo");
+        String t = waitText(8000, "Демо-машина подключена", "Подключено: Демо-машина");
+        idle(500);
+        assertTrue(t, text().contains("Подключено: Демо-машина"));
+        shot("02_home_demo");
+
+        go("fullCheckScreen");
+        t = waitText(120000, "Серьёзных замечаний нет", "Замечаний:");
+        shot("03_full_check");
+        assertTrue(t, t.contains("Серьёзных замечаний нет") || t.contains("Замечаний:"));
+        back();
+
+        String[][] screens = {
+                {"dtcScreen", "Ошибки", "Найдено ошибок", "Ошибок нет"},
+                {"allModulesScreen", "Все блоки", "Блоков найдено", "Найти блоки"},
+                {"mileageScreen", "Пробег", "Пробег в блоках"},
+                {"conditionScreen", "Узлы", "·"},
+                {"hvScreen", "Батарея", "Ячейки", "ячейки"},
+                {"modelDataScreen", "Данные модели", "Разделы"},
+                {"readinessScreen", "Готовность", "готов"},
+                {"freezeScreen", "Стоп-кадр", "Сохранён из-за ошибки", "Стоп-кадра нет"},
+                {"infoScreen", "О машине", "VIN"},
+                {"liveScreen", "Живые", "Двигатель"},
+                {"gaugesScreen", "Приборы", "об/мин"},
+                {"serviceScreen", "Сервис", "Сброс сервиса"},
+                {"perfScreen", "Разгон", "Таймер разгона"},
+                {"batteryScreen", "Аккумулятор", "Сейчас на разъёме"},
+                {"mode06Screen", "Тесты", "тестов", "Не пройдено"},
+                {"reportScreen", "Отчёт", "ОТЧЁТ OBD"},
+                {"historyScreen", "История", "Проверка", "История пуста"},
+                {"garageScreen", "Гараж", "Добавить машину"},
+                {"modelPickScreen", "Модель в базе", "Модель"},
+                {"settingsScreen", "Настройки", "Telegram"},
+        };
+        int n = 4;
+        for (String[] sc : screens) {
+            go(sc[0]);
+            String[] want = java.util.Arrays.copyOfRange(sc, 2, sc.length);
+            t = waitText(30000, want);
+            boolean ok = false;
+            for (String x : want) if (t.contains(x)) ok = true;
+            shot(String.format("%02d_%s", n++, sc[0]));
+            assertTrue(sc[0] + " — нет ожидаемого текста " + java.util.Arrays.toString(want) + "\n" + t, ok);
+            back();
+        }
+        // раздел данных модели
+        go("modelDataScreen");
+        waitText(10000, "Разделы");
+        java.lang.reflect.Field f = MainActivity.class.getDeclaredField("sectionPath");
+        f.setAccessible(true);
+        f.set(a, "Engine");
+        go("sectionScreen");
+        t = waitText(60000, "Прочитано", "Блоки не ответили");
+        shot(String.format("%02d_section_engine", n++));
+        assertTrue(t, t.contains("Прочитано"));
+        back();
+        back();
+        shot(String.format("%02d_home_after", n));
+        Activity act = a;
+        act.finish();
+    }
+}

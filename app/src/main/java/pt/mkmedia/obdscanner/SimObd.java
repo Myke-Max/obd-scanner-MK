@@ -14,7 +14,10 @@ import java.util.Random;
  */
 final class SimObd extends ObdConnection {
     static final String VIN = "JTDKB20U793123456";
-    static volatile int delayMs = 25;   // пауза ответа, как у настоящего адаптера; в автотестах 0
+    static volatile int delayMs = 25;
+    /** 3.5: модель из базы OBDb, по которой демо-машина отвечает на команды марки (null — только стандарт). */
+    static volatile String modelFile = null;
+    private java.util.Map<String, String> synth;   // пауза ответа, как у настоящего адаптера; в автотестах 0
     private final long start = System.currentTimeMillis();
     private final Random rnd = new Random();
     private String header = "7DF";
@@ -169,6 +172,8 @@ final class SimObd extends ObdConnection {
         }
         String m = module(c);
         if (m != null) return m;
+        String sy = synthetic(c);
+        if (sy != null) return sy;
         if (headers && c.equals("0100")) return "7E806" + "4100" + pidData(0x00, false);   // «Блоки и пробег»: кто ответил
         if (c.length() == 4 && c.startsWith("01")) {
             int pid = Integer.parseInt(c.substring(2), 16);
@@ -195,6 +200,96 @@ final class SimObd extends ObdConnection {
             case "0601": return "4601010A0BB803E80FA0";
             case "0602": return cleared ? "4602010A0BB803E80FA0" : "4602010A0FA003E80BB8";
             default: return "NO DATA";
+        }
+    }
+
+    /**
+     * Ответ на команду модели из базы: каждый показатель — правдоподобное значение (текущий пробег 123 456 км,
+     * пробег при событиях меньше текущего, ячейки батареи почти одинаковые и т. п.), записанное в нужные биты.
+     */
+    private String synthetic(String c) {
+        if (modelFile == null || !(c.startsWith("22") || c.startsWith("21"))) return null;
+        if (synth == null) {
+            synth = new java.util.HashMap<>();
+            try {
+                ModelData.Model mdl = ModelData.load(modelFile);
+                for (ModelData.Command cmd : mdl.cmds) {
+                    String key = cmd.h + "|" + cmd.s + cmd.d;
+                    if (synth.containsKey(key)) continue;
+                    synth.put(key, build(cmd, mdl));
+                }
+            } catch (Exception e) {
+                AppLog.log("Демо-машина: модель " + modelFile + " не загрузилась: " + e);
+            }
+        }
+        return synth.get(header + "|" + c);
+    }
+
+    static String build(ModelData.Command cmd, ModelData.Model mdl) {
+        int bits = 8;
+        java.util.List<ModelData.Sig> all = new java.util.ArrayList<>();
+        for (ModelData.Command x : mdl.cmds) {
+            if (x.h.equals(cmd.h) && x.s.equals(cmd.s) && x.d.equals(cmd.d)) all.addAll(x.sigs);
+        }
+        for (ModelData.Sig s : all) bits = Math.max(bits, s.bix + s.len);
+        int[] buf = new int[(bits + 7) / 8];
+        int cell = 0;
+        for (ModelData.Sig s : all) {
+            long raw;
+            if (s.map != null && !s.map.isEmpty()) {
+                raw = s.map.containsKey("1") ? 1 : Long.parseLong(s.map.keySet().iterator().next());
+            } else {
+                double target = target(s, cell);
+                if (ModelData.isHvCell(s)) cell++;
+                raw = Math.round((target - s.add) * s.div / s.mul);
+            }
+            long lim = s.len >= 63 ? Long.MAX_VALUE : (1L << s.len) - 2;
+            if (raw < 0) raw = 0;
+            if (raw > lim) raw = lim;
+            put(buf, s, raw);
+        }
+        StringBuilder sb = new StringBuilder(String.format(Locale.ROOT, "%02X", Integer.parseInt(cmd.s, 16) + 0x40)).append(cmd.d);
+        for (int b : buf) sb.append(String.format(Locale.ROOT, "%02X", b));
+        return sb.toString();
+    }
+
+    private static double target(ModelData.Sig s, int cell) {
+        String n = s.name.toLowerCase(Locale.ROOT);
+        double km = 123456;
+        if (ModelData.isEventOdometer(s)) km = 120000;
+        else if (ModelData.isBatteryDisconnect(s)) km = 5200;
+        boolean distance = s.unit.equals("kilometers") || s.unit.equals("miles") || s.unit.equals("scalar") && n.contains("odometer");
+        if (distance) return s.unit.equals("miles") ? km / 1.609344 : km;
+        if (ModelData.isHvCell(s)) {
+            double mid = s.min != null && s.max != null ? (s.min + s.max) / 2 : 3.7;
+            return mid * (1 + ((cell * 7) % 5 - 2) * 0.002);    // разброс ±0,4 %
+        }
+        switch (s.unit) {
+            case "percent": return 82;
+            case "celsius": return 45;
+            case "fahrenheit": return 113;
+            case "volts": return s.max != null && s.max < 20 ? 13.9 : s.min != null && s.max != null ? (s.min + s.max) / 2 : 12.6;
+            case "kilopascal": return 240;
+            case "psi": return 35;
+            case "bars": return 2.4;
+            case "rpm": return 820;
+            default:
+                if (s.min != null && s.max != null) return (s.min + s.max) / 2;
+                if (s.max != null) return s.max / 2;
+                return 1;
+        }
+    }
+
+    private static void put(int[] buf, ModelData.Sig s, long raw) {
+        if (s.le && s.bix % 8 == 0 && s.len % 8 == 0) {
+            for (int i = 0; i < s.len / 8; i++) buf[s.bix / 8 + i] = (int) ((raw >> (8 * i)) & 0xFF);
+            return;
+        }
+        for (int i = 0; i < s.len; i++) {
+            int bit = s.bix + i;
+            int v = (int) ((raw >> (s.len - 1 - i)) & 1);
+            int idx = bit / 8, sh = 7 - bit % 8;
+            buf[idx] = (buf[idx] & ~(1 << sh)) | (v << sh);
         }
     }
 

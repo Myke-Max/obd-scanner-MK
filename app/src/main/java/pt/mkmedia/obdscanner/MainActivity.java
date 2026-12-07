@@ -80,7 +80,12 @@ public class MainActivity extends Activity {
     private String dtcExtra = "";
     private long dtcTime = 0;
     private List<AllModules.Module> modules = null;   // 3.1: ошибки всех блоков (CAN)
-    private List<Odometer.Reading> odoReadings = null;  // 3.4: пробег по блокам
+    // 3.5: проверки при покупке (результаты держатся до переподключения — экраны и отчёт берут их отсюда)
+    private Checks.Mileage mileage = null;
+    private Map<String, List<ModelData.Value>> condition = null;
+    private Checks.Hv hv = null;
+    private final Map<String, List<ModelData.Value>> sectionValues = new HashMap<>();
+    private String sectionPath = "";
 
     // экраны: стек для кнопки «Назад»; номер экрана — фоновые задачи не трогают чужой экран
     private final Deque<Runnable> stack = new ArrayDeque<>();
@@ -227,11 +232,18 @@ public class MainActivity extends Activity {
         top.addView(ui.text("›", 24f, Ui.TEXT2, false));
         carCard.addView(top);
         if (car != null) {
+            LinearLayout chips = ui.hbox();
+            chips.setPadding(0, ui.dp(10), 0, 0);
             TextView sup = ui.chip("Что поддерживается ›", Ui.GREEN);
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
-            sp.topMargin = ui.dp(10);
             sup.setOnClickListener(v -> showSupport(car));
-            carCard.addView(sup, sp);
+            chips.addView(sup);
+            String file = modelFile();
+            TextView mdl = ui.chip(file != null ? "📚 " + ModelData.titleOf(file) : "📚 Модель в базе ›", file != null ? Ui.CYAN : Ui.ORANGE);
+            mdl.setOnClickListener(v -> go(this::modelPickScreen));
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-2, -2);
+            mp.leftMargin = ui.dp(8);
+            chips.addView(mdl, mp);
+            carCard.addView(chips);
         }
         carCard.setOnClickListener(v -> go(this::garageScreen));
         c.addView(carCard);
@@ -276,31 +288,42 @@ public class MainActivity extends Activity {
         c.addView(conn, ui.matchTop(12));
 
         if (connected) {
-            c.addView(ui.button("🩺  Проверить машину", Ui.GREEN, true, () -> go(this::dtcScreen)), ui.matchTop(12));
+            c.addView(ui.button("🩺  Полная проверка машины", Ui.GREEN, true, () -> go(this::fullCheckScreen)), ui.matchTop(12));
+            TextView fh = ui.text("Ошибки, все блоки, пробег и скрутка, состояние узлов и батареи — по шагам, с итогом и отчётом.", 12f, Ui.TEXT2, false);
+            fh.setPadding(ui.dp(4), ui.dp(6), 0, 0);
+            c.addView(fh);
         }
+
+        c.addView(ui.label("Проверка при покупке"));
+        c.addView(ui.pair(
+                ui.tile("📏", "Пробег и скрутка", mileage == null ? "Пробег в блоках, события, стирание ошибок" : mileage.verdict, Ui.CYAN, () -> { if (needConnection()) go(this::mileageScreen); }),
+                ui.tile("🛠", "Состояние узлов", "Сажевый фильтр, форсунки, масло, коробка, шины", Ui.ORANGE, () -> { if (needConnection()) go(this::conditionScreen); })));
+        c.addView(ui.pair(
+                ui.tile("🔋", "Батарея гибрида", "Ячейки, здоровье и заряд высоковольтной батареи", Ui.GREEN, () -> { if (needConnection()) go(this::hvScreen); }),
+                ui.tile("🧩", "Все блоки", "Ошибки ABS, подушек, кузова и др. — и стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); })));
 
         c.addView(ui.label("Диагностика"));
         c.addView(ui.pair(
-                ui.tile("⚠️", "Ошибки", dtcSummaryShort(), Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }),
-                ui.tile("📈", "Живые данные", "Все датчики машины с графиками", Ui.GREEN, () -> { if (needConnection()) go(this::liveScreen); })));
-        c.addView(ui.pair(
-                ui.tile("⏱", "Приборы", "Стрелочные приборы в реальном времени", Ui.CYAN, () -> { if (needConnection()) go(this::gaugesScreen); }),
+                ui.tile("⚠️", "Ошибки двигателя", dtcSummaryShort(), Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }),
                 ui.tile("✅", "Готовность систем", "Самопроверки двигателя — важно при покупке", Ui.YELLOW, () -> { if (needConnection()) go(this::readinessScreen); })));
         c.addView(ui.pair(
                 ui.tile("📸", "Стоп-кадр", "Данные в момент появления ошибки", Ui.ORANGE, () -> { if (needConnection()) go(this::freezeScreen); }),
                 ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
 
-        c.addView(ui.label("Расширенное"));
+        c.addView(ui.label("Данные"));
         c.addView(ui.pair(
-                ui.tile("🧩", "Все блоки", "Ошибки ABS, подушек, кузова и др. — и их стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); }),
-                ui.tile("🛞", "Блоки и пробег", "Пробег в блоках, проверка скрутки", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); })));
+                ui.tile("📈", "Живые данные", "Стандартные датчики с графиками", Ui.GREEN, () -> { if (needConnection()) go(this::liveScreen); }),
+                ui.tile("📊", "Данные модели", "Всё, что знает база о вашей модели", Ui.CYAN, () -> { if (needConnection()) go(this::modelDataScreen); })));
         c.addView(ui.pair(
-                ui.tile("📏", "Пробег по блокам", "Пробег из нескольких блоков и сравнение", Ui.CYAN, () -> { if (needConnection()) go(this::odometerScreen); }),
+                ui.tile("⏱", "Приборы", "Стрелочные приборы в реальном времени", Ui.CYAN, () -> { if (needConnection()) go(this::gaugesScreen); }),
+                ui.tile("🔧", "Сервис", "Сброс ТО, аккумулятор, тесты датчиков, разгон", Ui.ORANGE, () -> go(this::serviceScreen))));
+
+        c.addView(ui.label("Ещё"));
+        c.addView(ui.pair(
+                ui.tile("📤", "Отчёт", "Всё проверенное — одним текстом", Ui.GREEN, () -> go(this::reportScreen)),
                 ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen))));
         c.addView(ui.pair(
-                ui.tile("📤", "Отчёт", "Отправить или переслать отчёт", Ui.GREEN, () -> go(this::reportScreen)), null));
-        c.addView(ui.pair(
-                ui.tile("🔧", "Сервис", "Сброс ТО, аккумулятор, тесты датчиков, разгон и расход", Ui.ORANGE, () -> go(this::serviceScreen)),
+                ui.tile("🧬", "Глубокий поиск пробега", "Для старых машин (K-line) и поиск по всем адресам", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); }),
                 ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen))));
 
         TextView ver = ui.text("Версия " + BuildConfig.VERSION_NAME + " · MK Media", 11.5f, Ui.TEXT2, false);
@@ -376,14 +399,16 @@ public class MainActivity extends Activity {
         liveRunning = false;
         worker.submit(() -> {
             if (obd != null) obd.close();
+            SimObd.modelFile = DEMO_FILE;
             obd = new SimObd();
+            demoMode = true;
             connected = true;
             deviceName = "Демо-машина";
             lastVin = SimObd.VIN;
             supportedPids = null;
             dtcStored = dtcPending = dtcPermanent = null;
             readiness = null;
-            modules = null;
+            resetChecks();
             lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
             sessionAnomalies.clear();
             EcuScanner.lastClusterKm = -1;
@@ -419,8 +444,7 @@ public class MainActivity extends Activity {
         dtcStored = dtcPending = dtcPermanent = null;
         readiness = null;
         lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
-        modules = null;
-        odoReadings = null;
+        resetChecks();
         sessionAnomalies.clear();
         EcuScanner.lastClusterKm = -1; // пробег прошлой машины не должен попасть к новой
         deviceName = dev.getName() != null ? dev.getName() : dev.getAddress();
@@ -432,6 +456,7 @@ public class MainActivity extends Activity {
                 ObdConnection c = new ObdConnection();
                 c.connect(dev);
                 obd = c;
+                demoMode = false;
                 connected = true;
                 voltage = obd.send("ATRV", 1500).replace(">", "").trim();
                 protocol = obd.send("ATDP", 1500).replace(">", "").replace("AUTO,", "").trim();
@@ -798,71 +823,74 @@ public class MainActivity extends Activity {
             return; // dtcScreen сам запустит чтение
         }
         runTask(() -> {
-            StringBuilder sb = new StringBuilder();
-            if (lastVin.isEmpty()) {
-                String vin = ObdParser.parseVin(obd.send("0902", 6000));
-                if (VehicleCatalog.validVin(vin)) lastVin = vin;
-            }
-            String vin = lastVin;
-            if (!vin.isEmpty()) sb.append("VIN: ").append(vin).append("\n");
-            boolean mil = false;
-            List<Integer> st = ObdParser.findData(obd.send("0101", 4000), 1, 0x01);
-            if (st != null && !st.isEmpty()) {
-                mil = (st.get(0) & 0x80) != 0;
-                sb.append("Лампа Check Engine: ").append(mil ? "ГОРИТ" : "не горит").append("\n");
-                sb.append("Ошибок по данным блока: ").append(st.get(0) & 0x7F).append("\n");
-            }
-            sb.append("\n");
-            ObdParser.Readiness rd = ObdParser.readiness(st);
-            if (rd != null) {
-                sb.append("ГОТОВНОСТЬ СИСТЕМ:\n");
-                for (String l : rd.lines) sb.append("  ").append(l).append("\n");
-                sb.append("\n");
-                AppLog.log("Готовность систем: не готово " + rd.notReady + " из " + rd.supported);
-            }
-            List<List<String>> found = new ArrayList<>();
-            String[][] sections = {{"03", "СОХРАНЁННЫЕ ОШИБКИ"}, {"07", "ОЖИДАЮЩИЕ"}, {"0A", "ПОСТОЯННЫЕ"}};
-            for (String[] sec : sections) {
-                int mode = Integer.parseInt(sec[0], 16);
-                String raw = obd.send(sec[0], 6000);
-                Set<String> codes = new LinkedHashSet<>();
-                for (List<Integer> data : ObdParser.findAllData(raw, mode, -1)) codes.addAll(ObdParser.parseDtcs(data, obd.can));
-                found.add(new ArrayList<>(codes));
-                AppLog.log("Ошибки режим " + sec[0] + ": " + codes);
-                sb.append(sec[1]).append(":\n");
-                if (codes.isEmpty()) sb.append("  — нет —\n");
-                for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code)).append("\n");
-                sb.append("\n");
-            }
-            StringBuilder extra = new StringBuilder();
-            if (EcuScanner.maybeVag(vin)) {
-                String vag = EcuScanner.readVagFaults(obd);
-                sb.append("Ошибки остальных блоков VAG:\n\n").append(vag);
-                extra.append("Ошибки остальных блоков VAG:\n\n").append(vag).append("\n");
-            }
-            HistoryStore.Entry cur = new HistoryStore.Entry(System.currentTimeMillis(), vin, mil, found.get(0), found.get(1), found.get(2));
-            HistoryStore.Entry prev = HistoryStore.lastFor(HistoryStore.readAll(getFilesDir()), vin);
-            String diff = prev != null ? HistoryStore.diffText(prev, cur) : "Это первая проверка этой машины в приложении.\n";
-            sb.append(diff);
-            extra.append(diff);
-            HistoryStore.append(getFilesDir(), cur);
-            lastDtcText = sb.toString();
-            final boolean milF = mil;
-            ui(() -> {
-                milOn = milF;
-                readiness = rd;
-                dtcStored = found.get(0);
-                dtcPending = found.get(1);
-                dtcPermanent = found.get(2);
-                dtcExtra = extra.toString().trim();
-                dtcTime = System.currentTimeMillis();
-                if (screen == s) refresh();
-            });
+            dtcWork();
+            onScreen(s, this::refresh);
             if (ExtraStore.autoSend(this)) {
                 String err = TelegramSender.send(ExtraStore.token(this), ExtraStore.chat(this), buildReportText());
                 toast(err == null ? "Отчёт отправлен в Telegram" : "В Telegram не отправилось: " + err);
             }
         });
+    }
+
+    /** Чтение ошибок двигателя, готовности и (у VAG) остальных блоков — в фоновом потоке. 3.5: отдельно, для полной проверки. */
+    private void dtcWork() throws IOException {
+        StringBuilder sb = new StringBuilder();
+        if (lastVin.isEmpty()) {
+            String vin = ObdParser.parseVin(obd.send("0902", 6000));
+            if (VehicleCatalog.validVin(vin)) lastVin = vin;
+        }
+        String vin = lastVin;
+        if (!vin.isEmpty()) sb.append("VIN: ").append(vin).append("\n");
+        boolean mil = false;
+        List<Integer> st = ObdParser.findData(obd.send("0101", 4000), 1, 0x01);
+        if (st != null && !st.isEmpty()) {
+            mil = (st.get(0) & 0x80) != 0;
+            sb.append("Лампа Check Engine: ").append(mil ? "ГОРИТ" : "не горит").append("\n");
+            sb.append("Ошибок по данным блока: ").append(st.get(0) & 0x7F).append("\n");
+        }
+        sb.append("\n");
+        ObdParser.Readiness rd = ObdParser.readiness(st);
+        if (rd != null) {
+            sb.append("ГОТОВНОСТЬ СИСТЕМ:\n");
+            for (String l : rd.lines) sb.append("  ").append(l).append("\n");
+            sb.append("\n");
+            AppLog.log("Готовность систем: не готово " + rd.notReady + " из " + rd.supported);
+        }
+        List<List<String>> found = new ArrayList<>();
+        String[][] sections = {{"03", "СОХРАНЁННЫЕ ОШИБКИ"}, {"07", "ОЖИДАЮЩИЕ"}, {"0A", "ПОСТОЯННЫЕ"}};
+        for (String[] sec : sections) {
+            int mode = Integer.parseInt(sec[0], 16);
+            String raw = obd.send(sec[0], 6000);
+            Set<String> codes = new LinkedHashSet<>();
+            for (List<Integer> data : ObdParser.findAllData(raw, mode, -1)) codes.addAll(ObdParser.parseDtcs(data, obd.can));
+            found.add(new ArrayList<>(codes));
+            AppLog.log("Ошибки режим " + sec[0] + ": " + codes);
+            sb.append(sec[1]).append(":\n");
+            if (codes.isEmpty()) sb.append("  — нет —\n");
+            for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code)).append("\n");
+            sb.append("\n");
+        }
+        StringBuilder extra = new StringBuilder();
+        if (EcuScanner.maybeVag(vin)) {
+            String vag = EcuScanner.readVagFaults(obd);
+            sb.append("Ошибки остальных блоков VAG:\n\n").append(vag);
+            extra.append("Ошибки остальных блоков VAG:\n\n").append(vag).append("\n");
+        }
+        HistoryStore.Entry cur = new HistoryStore.Entry(System.currentTimeMillis(), vin, mil, found.get(0), found.get(1), found.get(2));
+        HistoryStore.Entry prev = HistoryStore.lastFor(HistoryStore.readAll(getFilesDir()), vin);
+        String diff = prev != null ? HistoryStore.diffText(prev, cur) : "Это первая проверка этой машины в приложении.\n";
+        sb.append(diff);
+        extra.append(diff);
+        HistoryStore.append(getFilesDir(), cur);
+        lastDtcText = sb.toString();
+        final boolean milF = mil;
+        milOn = milF;
+        readiness = rd;
+        dtcPending = found.get(1);
+        dtcPermanent = found.get(2);
+        dtcExtra = extra.toString().trim();
+        dtcTime = System.currentTimeMillis();
+        dtcStored = found.get(0);
     }
 
     private void confirmClear() {
@@ -1284,72 +1312,651 @@ public class MainActivity extends Activity {
         c.addView(ui.button("🔧  Поправить пробег в отчёте", Ui.ORANGE, false, this::editKm), ui.matchTop(12));
     }
 
-    // ============================== пробег по блокам (3.4) ==============================
+    // ============================== 3.5: модель в базе, проверки при покупке ==============================
 
-    private void odometerScreen() {
-        LinearLayout c = page("Пробег по блокам", odoReadings != null ? "Обновить" : null, () -> { odoReadings = null; refresh(); });
-        final int s = screen;
-        Garage.Car car = Garage.current(this);
-        String make = car != null && !car.make.isEmpty() ? car.make : VehicleCatalog.makeFromVin(lastVin);
-        String model = car != null ? car.model : "";
-        if (obd != null && !obd.can) {
-            LinearLayout e = ui.card();
-            e.addView(ui.text("У этой машины старая шина K-line", 16f, Ui.TEXT, true));
-            e.addView(ui.text("Способы ниже работают по CAN. Для старых машин поиск пробега — в «Блоки и пробег».", 13.5f, Ui.TEXT2, false));
-            c.addView(e);
+    /** 3.5: подключена демо-машина — у неё своя модель (Toyota Corolla Hybrid 2020), гараж не трогаем. */
+    private boolean demoMode = false;
+    static final String DEMO_MAKE = "Toyota", DEMO_MODEL = "Corolla Hybrid", DEMO_FILE = "Toyota-Corolla-Hybrid";
+    static final int DEMO_YEAR = 2020;
+
+    private void resetChecks() {
+        modules = null;
+        mileage = null;
+        condition = null;
+        hv = null;
+        sectionValues.clear();
+    }
+
+    private Garage.Car car() {
+        return Garage.current(this);
+    }
+
+    private String carMake() {
+        if (demoMode) return DEMO_MAKE;
+        Garage.Car car = car();
+        return car != null && !car.make.isEmpty() ? car.make : VehicleCatalog.makeFromVin(lastVin);
+    }
+
+    private String carModel() {
+        if (demoMode) return DEMO_MODEL;
+        Garage.Car car = car();
+        return car != null ? car.model : "";
+    }
+
+    private int carYear() {
+        if (demoMode) return DEMO_YEAR;
+        Garage.Car car = car();
+        if (car != null && car.year > 0) return car.year;
+        return VehicleCatalog.yearFromVin(lastVin);
+    }
+
+    /** Модель в базе: выбранная вручную или подобранная по марке/модели; null — нет. */
+    private String modelFile() {
+        if (demoMode) return DEMO_FILE;
+        Garage.Car car = car();
+        if (car != null && "-".equals(car.obdb)) return null;
+        if (car != null && !car.obdb.isEmpty()) return car.obdb;
+        return ModelData.bestMatch(carMake(), carModel());
+    }
+
+    /** Загруженная модель или null. В фоновом потоке. */
+    private ModelData.Model model() {
+        String f = modelFile();
+        if (f == null) return null;
+        try {
+            return ModelData.load(f);
+        } catch (IOException e) {
+            AppLog.logError("модель из базы", e);
+            return null;
+        }
+    }
+
+    /** Карточка ошибки с причиной и кнопкой «Повторить». */
+    private LinearLayout errorCard(String title, String why, Runnable retry) {
+        LinearLayout e = ui.card();
+        e.setBackground(ui.rrStroke(Ui.SURFACE, Ui.alpha(Ui.RED, 0x80), 18));
+        e.addView(ui.text("✗ " + title, 16f, Ui.RED, true));
+        TextView w = ui.text(why, 13.5f, Ui.TEXT2, false);
+        w.setPadding(0, ui.dp(6), 0, ui.dp(10));
+        e.addView(w);
+        if (retry != null) e.addView(ui.button("↻  Повторить", Ui.PRIMARY, false, retry));
+        return e;
+    }
+
+    /** Пустое состояние: «нечего показать» с пояснением и, по желанию, действием. */
+    private LinearLayout emptyCard(String icon, String title, String why, String action, Runnable onAction) {
+        LinearLayout e = ui.card();
+        LinearLayout r = ui.hbox();
+        r.addView(ui.badge(icon, Ui.TEXT2, 44));
+        LinearLayout tx = ui.vbox();
+        tx.setPadding(ui.dp(12), 0, 0, 0);
+        tx.addView(ui.text(title, 16f, Ui.TEXT, true));
+        tx.addView(ui.text(why, 13f, Ui.TEXT2, false));
+        r.addView(tx, Ui.weight(1));
+        e.addView(r);
+        if (action != null) {
+            TextView b = ui.button(action, Ui.PRIMARY, false, onAction);
+            LinearLayout.LayoutParams lp = Ui.match();
+            lp.topMargin = ui.dp(12);
+            e.addView(b, lp);
+        }
+        return e;
+    }
+
+    /** Фоновая работа экрана: ход — в карточке, ошибка — карточкой с «Повторить». */
+    private void screenTask(int s, LinearLayout c, View loading, String what, ObdTask task) {
+        liveRunning = false;
+        worker.submit(() -> {
+            if (obd == null) {
+                onScreen(s, () -> { c.removeView(loading); c.addView(errorCard(what, "Адаптер не подключён.", null)); });
+                return;
+            }
+            try {
+                task.run();
+            } catch (IOException e) {
+                AppLog.logError(what, e);
+                connected = false;
+                onScreen(s, () -> { c.removeView(loading); c.addView(errorCard(what, "Связь с адаптером потеряна: " + e.getMessage()
+                        + ". Проверьте зажигание и адаптер, подключитесь заново.", this::onConnectClicked)); });
+            } catch (Exception e) {
+                AppLog.logError(what, e);
+                onScreen(s, () -> { c.removeView(loading); c.addView(errorCard(what, "Не получилось: " + e
+                        + ". Причина записана в журнал.", () -> { screen++; refresh(); })); });
+            } finally {
+                Progress.listener = null;
+            }
+        });
+    }
+
+    private LinearLayout progressCard(int s, String text) {
+        LinearLayout card = loadingCard(text);
+        TextView pt = ui.text("", 12f, Ui.TEXT2, false);
+        pt.setTypeface(Typeface.MONOSPACE);
+        pt.setPadding(0, ui.dp(10), 0, 0);
+        card.addView(pt);
+        Progress.listener = t -> onScreen(s, () -> pt.setText(t));
+        return card;
+    }
+
+    private boolean kline() {
+        return obd != null && !obd.can;
+    }
+
+    private LinearLayout klineCard(String where) {
+        return emptyCard("📟", "У этой машины старая шина K-line",
+                where + " работает по CAN. Для старых машин — «Глубокий поиск пробега» и «Ошибки двигателя».",
+                "🧬  Глубокий поиск пробега", () -> go(this::scanScreen));
+    }
+
+    private LinearLayout needModelCard(String what) {
+        return emptyCard("📚", "Модель не выбрана в базе",
+                what + " читается по данным конкретной модели. Выберите её — это займёт пару секунд.",
+                "📚  Выбрать модель", () -> go(this::modelPickScreen));
+    }
+
+    // ---------- выбор модели в базе ----------
+
+    private void modelPickScreen() {
+        LinearLayout c = page("Модель в базе", null, null);
+        Garage.Car car = car();
+        if (car == null) {
+            c.addView(emptyCard("🚗", "Сначала выберите машину", "Модель в базе привязывается к машине в гараже.",
+                    "🚗  Открыть гараж", () -> go(this::garageScreen)));
             return;
         }
-        if (odoReadings == null) {
-            TextView expl = ui.text("Приложение спросит пробег у всех блоков, где способ известен: по стандарту OBD (машины ~2019+), "
-                    + "у VAG — в приборке, ABS, руле, шлюзе, у остальных марок — по базе OBDb (" + (make.isEmpty() ? "марка не выбрана — только стандарт" : make) + "). "
-                    + "Если пробег в блоках расходится — повод проверить машину. Только чтение, около минуты.", 13.5f, Ui.TEXT2, false);
+        String make = carMake();
+        TextView expl = ui.text("Данные модели (пробег в блоках, состояние узлов, батарея) берутся из открытой базы OBDb. "
+                + "Выберите модель, ближайшую к вашей. База собрана в основном по машинам из США — часть команд у европейских версий может не ответить.", 13f, Ui.TEXT2, false);
+        expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+        c.addView(expl);
+        String cur = modelFile();
+        List<String[]> list = new ArrayList<>(ModelData.modelsOf(make));
+        if (list.isEmpty()) {
+            c.addView(emptyCard("🔍", "Для марки «" + (make.isEmpty() ? "?" : make) + "» в базе моделей нет",
+                    "Работают стандартные функции: ошибки, все блоки, живые данные, готовность, пробег по стандарту.", null, null));
+        }
+        for (String[] m : list) {
+            boolean on = m[1].equals(cur);
+            c.addView(ui.listRow(on ? "✓" : null, Ui.GREEN, make + " " + m[0], on ? "Выбрана" : null, () -> {
+                car.obdb = m[1];
+                Garage.save(this, car);
+                resetChecks();
+                toast("Модель в базе: " + make + " " + m[0]);
+                onBackPressed();
+            }));
+        }
+        c.addView(ui.listRow("✗", Ui.TEXT2, "Моей модели нет", "Будут только стандартные функции", () -> {
+            car.obdb = "-";
+            Garage.save(this, car);
+            resetChecks();
+            onBackPressed();
+        }));
+        if (!car.obdb.isEmpty()) {
+            c.addView(ui.listRow("↺", Ui.PRIMARY, "Подбирать автоматически", "По марке и модели из гаража", () -> {
+                car.obdb = "";
+                Garage.save(this, car);
+                resetChecks();
+                onBackPressed();
+            }));
+        }
+    }
+
+    // ---------- пробег и скрутка ----------
+
+    private void mileageScreen() {
+        LinearLayout c = page("Пробег и скрутка", mileage != null ? "Обновить" : null, () -> { mileage = null; refresh(); });
+        final int s = screen;
+        if (kline()) {
+            c.addView(klineCard("Проверка пробега по блокам"));
+            return;
+        }
+        if (mileage == null) {
+            TextView expl = ui.text("Что проверяется: пробег во всех блоках, где он хранится (стандарт OBD, VAG, база OBDb), "
+                    + "пробег, который блоки запомнили при событиях (он не может быть больше текущего), "
+                    + "как давно стирали ошибки и отключали аккумулятор. Только чтение, около минуты.", 13.5f, Ui.TEXT2, false);
             expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
             c.addView(expl);
-            LinearLayout prog = ui.card();
-            TextView pt = mono("");
-            prog.addView(pt);
-            prog.setVisibility(View.GONE);
-            TextView start = ui.button("▶  Прочитать пробег", Ui.CYAN, true, () -> {});
-            start.setOnClickListener(v -> {
-                start.setVisibility(View.GONE);
-                prog.setVisibility(View.VISIBLE);
-                pt.setText("Начинаю…");
-                runTask(() -> {
-                    Progress.listener = t -> onScreen(s, () -> pt.setText(t));
-                    List<Odometer.Reading> res;
-                    try {
-                        res = Odometer.readAll(obd, make, model);
-                    } finally {
-                        Progress.listener = null;
-                    }
-                    ui(() -> {
-                        odoReadings = res;
-                        if (screen == s) refresh();
-                    });
-                });
+            LinearLayout prog = progressCard(s, "Читаю пробег из блоков…");
+            c.addView(prog);
+            screenTask(s, c, prog, "Пробег не прочитан", () -> {
+                Checks.Mileage r = Checks.mileage(obd, carMake(), carModel(), model(), carYear());
+                mileage = r;
+                onScreen(s, this::refresh);
             });
-            c.addView(start);
-            c.addView(prog, ui.matchTop(12));
             return;
         }
-        String verdict = Odometer.verdict(odoReadings);
+        Checks.Mileage r = mileage;
         LinearLayout sum = ui.card();
-        sum.addView(ui.text(verdict, 16f, verdict.startsWith("⚠") ? Ui.ORANGE : verdict.startsWith("✓") ? Ui.GREEN : Ui.TEXT, true));
+        boolean warn = !r.warnings.isEmpty();
+        LinearLayout row = ui.hbox();
+        row.addView(ui.badge(warn ? "!" : r.current.isEmpty() ? "?" : "✓", warn ? Ui.ORANGE : r.current.isEmpty() ? Ui.TEXT2 : Ui.GREEN, 52));
+        TextView vt = ui.text(r.verdict, 15f, Ui.TEXT, true);
+        vt.setPadding(ui.dp(14), 0, 0, 0);
+        row.addView(vt, Ui.weight(1));
+        sum.addView(row);
+        for (String w : r.warnings) {
+            TextView t = ui.text("⚠ " + w, 13.5f, Ui.ORANGE, false);
+            t.setPadding(0, ui.dp(8), 0, 0);
+            sum.addView(t);
+        }
         c.addView(sum);
-        if (!odoReadings.isEmpty()) {
-            c.addView(ui.label("Где прочитано"));
+        c.addView(ui.label("Пробег в блоках"));
+        if (r.current.isEmpty()) {
+            c.addView(emptyCard("📏", "Ни один блок не отдал пробег", modelFile() == null
+                    ? "Для этой машины способ неизвестен. Выберите модель в базе — способов станет больше."
+                    : "Известные способы для этой модели не ответили.", modelFile() == null ? "📚  Выбрать модель" : null,
+                    () -> go(this::modelPickScreen)));
+        } else {
             LinearLayout card = ui.card();
-            for (Odometer.Reading r : odoReadings) {
-                card.addView(ui.kv(r.name + " · " + r.module, String.format(Locale.ROOT, "%,.0f км", r.km).replace(',', ' '), Ui.TEXT));
-                TextView src = ui.text(r.source + (r.unitNote.isEmpty() ? "" : " · на приборке " + r.unitNote), 11.5f, Ui.TEXT2, false);
+            for (Odometer.Reading x : r.current) {
+                card.addView(ui.kv(x.name + " · " + x.module, String.format(Locale.ROOT, "%,.0f км", x.km).replace(',', ' '), Ui.TEXT));
+                TextView src = ui.text(x.source + (x.unitNote.isEmpty() ? "" : " · на приборке " + x.unitNote), 11.5f, Ui.TEXT2, false);
                 src.setPadding(0, 0, 0, ui.dp(6));
                 card.addView(src);
             }
             c.addView(card);
         }
-        TextView lic = ui.text("Способы чтения для марок — база OBDb (github.com/OBDb), лицензия CC BY-SA 4.0. Пробег в машину не записывается.", 11.5f, Ui.TEXT2, false);
+        c.addView(ui.label("Пробег при событиях"));
+        if (r.events.isEmpty()) {
+            c.addView(ui.text(modelFile() == null ? "Нужна модель в базе." : "Блоки этой модели не сообщили пробег при событиях.", 13f, Ui.TEXT2, false));
+        } else {
+            LinearLayout card = ui.card();
+            double mx = r.maxCurrent();
+            for (ModelData.Value e : r.events) {
+                boolean bad = mx > 0 && e.num > mx + 100;
+                card.addView(ui.kv(e.sig.name + " · " + e.sig.cmd.h, e.text, bad ? Ui.RED : Ui.TEXT));
+            }
+            c.addView(card);
+        }
+        c.addView(ui.label("Следы «подготовки»"));
+        LinearLayout prep = ui.card();
+        prep.addView(ui.kv("После стирания ошибок", r.kmSinceClear >= 0 ? r.kmSinceClear + " км" : "—",
+                r.kmSinceClear >= 0 && r.kmSinceClear < 300 ? Ui.ORANGE : Ui.TEXT));
+        prep.addView(ui.kv("Прогревов после стирания", r.warmupsSinceClear >= 0 ? String.valueOf(r.warmupsSinceClear) : "—", Ui.TEXT));
+        prep.addView(ui.kv("Работы после стирания", r.minSinceClear >= 0 ? r.minSinceClear + " мин" : "—", Ui.TEXT));
+        for (ModelData.Value b : r.battery) prep.addView(ui.kv(b.sig.name, b.text, Ui.TEXT));
+        c.addView(prep);
+        TextView lic = ui.text("Способы чтения — стандарт OBD, VAG и база OBDb (github.com/OBDb, CC BY-SA 4.0). В машину ничего не записывается.", 11.5f, Ui.TEXT2, false);
         lic.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(lic);
+    }
+
+    // ---------- состояние узлов ----------
+
+    private void conditionScreen() {
+        LinearLayout c = page("Состояние узлов", condition != null ? "Обновить" : null, () -> { condition = null; refresh(); });
+        final int s = screen;
+        if (kline()) {
+            c.addView(klineCard("Состояние узлов"));
+            return;
+        }
+        if (modelFile() == null) {
+            c.addView(needModelCard("Состояние узлов"));
+            return;
+        }
+        if (condition == null) {
+            LinearLayout prog = progressCard(s, "Читаю сажевый фильтр, форсунки, масло, коробку, шины…");
+            c.addView(prog);
+            screenTask(s, c, prog, "Состояние узлов не прочитано", () -> {
+                ModelData.Model m = model();
+                if (m == null) throw new IllegalStateException("модель из базы не загрузилась");
+                condition = Checks.condition(obd, m, carYear());
+                onScreen(s, this::refresh);
+            });
+            return;
+        }
+        boolean any = false;
+        for (String[] t : ModelData.TOPICS) {
+            List<ModelData.Value> l = condition.get(t[0]);
+            if (l == null || l.isEmpty()) continue;
+            any = true;
+            c.addView(ui.label(t[1] + "  " + t[2] + " · " + l.size()));
+            LinearLayout card = ui.card();
+            int shown = 0;
+            for (ModelData.Value v : l) {
+                if (shown++ >= 40) {
+                    card.addView(ui.text("… и ещё " + (l.size() - 40) + " — полностью в «Данные модели»", 12f, Ui.TEXT2, false));
+                    break;
+                }
+                card.addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
+            }
+            c.addView(card);
+        }
+        if (!any) {
+            c.addView(emptyCard("🛠", "Узлы не ответили", "Команды из базы для этой модели не ответили — возможно, европейская версия отличается. "
+                    + "Попробуйте другую модель в базе или «Данные модели».", "📚  Выбрать модель", () -> go(this::modelPickScreen)));
+        }
+        TextView note = ui.text("Названия показателей — как в базе OBDb (по-английски). Значения — с машины.", 11.5f, Ui.TEXT2, false);
+        note.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(note);
+    }
+
+    // ---------- батарея гибрида ----------
+
+    private void hvScreen() {
+        LinearLayout c = page("Батарея гибрида", hv != null ? "Обновить" : null, () -> { hv = null; refresh(); });
+        final int s = screen;
+        if (kline()) {
+            c.addView(klineCard("Проверка батареи"));
+            return;
+        }
+        String file = modelFile();
+        if (file == null) {
+            c.addView(needModelCard("Батарея гибрида"));
+            return;
+        }
+        if (hv == null) {
+            LinearLayout prog = progressCard(s, "Читаю ячейки и здоровье батареи…");
+            c.addView(prog);
+            screenTask(s, c, prog, "Батарея не прочитана", () -> {
+                ModelData.Model m = model();
+                if (m == null) throw new IllegalStateException("модель из базы не загрузилась");
+                if (!Checks.hasHv(m, carYear())) {
+                    onScreen(s, () -> {
+                        c.removeView(prog);
+                        c.addView(emptyCard("🔋", "У этой модели в базе нет высоковольтной батареи",
+                                "Если машина — гибрид или электромобиль, выберите в базе её гибридную версию (например, «Corolla Hybrid»).",
+                                "📚  Выбрать модель", () -> go(this::modelPickScreen)));
+                    });
+                    return;
+                }
+                hv = Checks.hv(obd, m, carYear());
+                onScreen(s, this::refresh);
+            });
+            return;
+        }
+        Checks.Hv h = hv;
+        String verdict = Checks.hvVerdict(h);
+        LinearLayout sum = ui.card();
+        sum.addView(ui.text(verdict, 15f, verdict.startsWith("⚠") ? Ui.ORANGE : verdict.startsWith("✓") ? Ui.GREEN : Ui.TEXT, true));
+        if (!h.cells.isEmpty()) {
+            sum.addView(ui.divider());
+            sum.addView(ui.kv("Ячеек / модулей", String.valueOf(h.cells.size()), Ui.TEXT));
+            sum.addView(ui.kv("Минимум", String.format(Locale.ROOT, "%.3f В", h.min), Ui.TEXT));
+            sum.addView(ui.kv("Максимум", String.format(Locale.ROOT, "%.3f В", h.max), Ui.TEXT));
+            sum.addView(ui.kv("Среднее", String.format(Locale.ROOT, "%.3f В", h.avg), Ui.TEXT));
+        }
+        c.addView(sum);
+        if (!h.summary.isEmpty()) {
+            c.addView(ui.label("Батарея"));
+            LinearLayout card = ui.card();
+            for (ModelData.Value v : h.summary) card.addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
+            c.addView(card);
+        }
+        if (!h.cells.isEmpty()) {
+            c.addView(ui.label("Ячейки · полоса — отклонение от средней"));
+            LinearLayout card = ui.card();
+            for (ModelData.Value v : h.cells) {
+                double dev = Math.abs(v.num - h.avg) / (h.avg <= 0 ? 1 : h.avg);
+                int col = dev > 0.05 ? Ui.RED : dev > 0.02 ? Ui.ORANGE : Ui.GREEN;
+                card.addView(ui.kv(v.sig.name, v.text, col));
+                card.addView(ui.bar((float) Math.min(1, dev / 0.06), col));
+            }
+            c.addView(card);
+        }
+        if (h.cells.isEmpty() && h.summary.isEmpty()) {
+            c.addView(emptyCard("🔋", "Батарея не ответила", "Зажигание должно быть включено (режим READY у гибрида). Попробуйте «Обновить».", null, null));
+        }
+    }
+
+    // ---------- данные модели ----------
+
+    private void modelDataScreen() {
+        LinearLayout c = page("Данные модели", null, null);
+        if (kline()) {
+            c.addView(klineCard("Данные модели"));
+            return;
+        }
+        String file = modelFile();
+        if (file == null) {
+            c.addView(needModelCard("Данные модели"));
+            return;
+        }
+        final int s = screen;
+        LinearLayout load = loadingCard("Открываю базу модели…");
+        c.addView(load);
+        screenTask(s, c, load, "База модели не открылась", () -> {
+            ModelData.Model m = ModelData.load(file);
+            Map<String, Integer> secs = ModelData.sections(m, carYear());
+            onScreen(s, () -> {
+                c.removeView(load);
+                LinearLayout head = ui.card();
+                head.addView(ui.text("📚 " + ModelData.titleOf(file), 16f, Ui.TEXT, true));
+                int total = 0;
+                for (int n : secs.values()) total += n;
+                head.addView(ui.text("Показателей в базе: " + total + (carYear() > 0 ? " (для " + carYear() + " г.)" : "")
+                        + ". Откройте раздел — приложение прочитает его с машины.", 12.5f, Ui.TEXT2, false));
+                TextView ch = ui.chip("Сменить модель ›", Ui.PRIMARY);
+                ch.setOnClickListener(v -> go(this::modelPickScreen));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                lp.topMargin = ui.dp(10);
+                head.addView(ch, lp);
+                c.addView(head);
+                c.addView(ui.label("Разделы"));
+                for (Map.Entry<String, Integer> e : secs.entrySet()) {
+                    String path = e.getKey();
+                    List<ModelData.Value> got = sectionValues.get(path);
+                    String sub = e.getValue() + " показателей" + (got != null ? " · прочитано " + got.size() : "");
+                    c.addView(ui.listRow(null, 0, ModelData.pathRu(path), sub, () -> {
+                        sectionPath = path;
+                        go(this::sectionScreen);
+                    }));
+                }
+            });
+        });
+    }
+
+    private void sectionScreen() {
+        final String path = sectionPath;
+        LinearLayout c = page(ModelData.pathRu(path), sectionValues.containsKey(path) ? "Обновить" : null,
+                () -> { sectionValues.remove(path); refresh(); });
+        final int s = screen;
+        List<ModelData.Value> vals = sectionValues.get(path);
+        if (vals == null) {
+            LinearLayout prog = progressCard(s, "Читаю раздел с машины…");
+            c.addView(prog);
+            screenTask(s, c, prog, "Раздел не прочитан", () -> {
+                ModelData.Model m = model();
+                if (m == null) throw new IllegalStateException("модель из базы не загрузилась");
+                List<ModelData.Value> r = ModelData.read(obd, m, carYear(), sg -> path.equals(sg.path), ModelData.pathRu(path));
+                sectionValues.put(path, r);
+                onScreen(s, this::refresh);
+            });
+            return;
+        }
+        if (vals.isEmpty()) {
+            c.addView(emptyCard("📭", "Блоки не ответили", "Команды этого раздела не ответили на вашей машине — европейская версия может отличаться.", null, null));
+            return;
+        }
+        EditText search = new EditText(this);
+        search.setHint("🔍  Поиск показателя");
+        search.setHintTextColor(Ui.TEXT2);
+        search.setTextColor(Ui.TEXT);
+        search.setSingleLine(true);
+        search.setBackground(ui.rrStroke(Ui.SURFACE, Ui.STROKE, 14));
+        search.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+        c.addView(search);
+        LinearLayout card = ui.card();
+        c.addView(card, ui.matchTop(12));
+        Runnable fill = () -> {
+            card.removeAllViews();
+            String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            int n = 0;
+            for (ModelData.Value v : vals) {
+                if (!q.isEmpty() && !v.sig.name.toLowerCase(Locale.ROOT).contains(q)) continue;
+                card.addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
+                n++;
+            }
+            if (n == 0) card.addView(ui.text("Ничего не найдено", 13f, Ui.TEXT2, false));
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
+            public void onTextChanged(CharSequence x, int a, int b, int d) {}
+            public void afterTextChanged(Editable x) { fill.run(); }
+        });
+        fill.run();
+        TextView note = ui.text("Прочитано " + vals.size() + " показателей. Названия — как в базе OBDb (github.com/OBDb, CC BY-SA 4.0).", 11.5f, Ui.TEXT2, false);
+        note.setPadding(ui.dp(4), ui.dp(10), 0, 0);
+        c.addView(note);
+    }
+
+    // ---------- полная проверка ----------
+
+    private static final String[][] STEPS = {
+            {"dtc", "⚠️", "Ошибки двигателя и готовность"}, {"mod", "🧩", "Ошибки всех блоков"},
+            {"odo", "📏", "Пробег и скрутка"}, {"cond", "🛠", "Состояние узлов"}, {"hv", "🔋", "Батарея гибрида"},
+    };
+
+    private void fullCheckScreen() {
+        LinearLayout c = page("Полная проверка", null, null);
+        final int s = screen;
+        TextView expl = ui.text("Приложение по очереди проверит машину. Только чтение — ничего не стирается и не записывается. "
+                + "Двигатель лучше не заводить, зажигание включено. Обычно 2–5 минут.", 13f, Ui.TEXT2, false);
+        expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+        c.addView(expl);
+        Map<String, TextView> icons = new HashMap<>(), subs = new HashMap<>();
+        Map<String, View> rows = new HashMap<>();
+        LinearLayout list = ui.vbox();
+        for (String[] st : STEPS) {
+            LinearLayout r = ui.hbox();
+            r.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
+            r.setBackground(ui.ripple(ui.rrStroke(Ui.SURFACE, Ui.STROKE, 16)));
+            TextView ic = ui.text("○", 20f, Ui.TEXT2, true);
+            ic.setGravity(Gravity.CENTER);
+            r.addView(ic, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
+            LinearLayout tx = ui.vbox();
+            tx.setPadding(ui.dp(10), 0, 0, 0);
+            tx.addView(ui.text(st[1] + "  " + st[2], 15f, Ui.TEXT, true));
+            TextView sub = ui.text("ждёт", 12.5f, Ui.TEXT2, false);
+            tx.addView(sub);
+            r.addView(tx, Ui.weight(1));
+            LinearLayout.LayoutParams lp = Ui.match();
+            lp.bottomMargin = ui.dp(8);
+            list.addView(r, lp);
+            icons.put(st[0], ic);
+            subs.put(st[0], sub);
+            rows.put(st[0], r);
+        }
+        c.addView(list);
+        TextView prog = ui.text("", 12f, Ui.TEXT2, false);
+        prog.setTypeface(Typeface.MONOSPACE);
+        c.addView(prog);
+        LinearLayout done = ui.vbox();
+        c.addView(done, ui.matchTop(8));
+
+        java.util.function.BiConsumer<String, String[]> set = (id, v) -> onScreen(s, () -> {
+            // v = {иконка, цвет-код, подпись}
+            TextView ic = icons.get(id);
+            ic.setText(v[0]);
+            ic.setTextColor(v[1].equals("ok") ? Ui.GREEN : v[1].equals("warn") ? Ui.ORANGE : v[1].equals("err") ? Ui.RED
+                    : v[1].equals("run") ? Ui.PRIMARY : Ui.TEXT2);
+            subs.get(id).setText(v[2]);
+        });
+        rows.get("dtc").setOnClickListener(v -> go(this::dtcScreen));
+        rows.get("mod").setOnClickListener(v -> go(this::allModulesScreen));
+        rows.get("odo").setOnClickListener(v -> go(this::mileageScreen));
+        rows.get("cond").setOnClickListener(v -> go(this::conditionScreen));
+        rows.get("hv").setOnClickListener(v -> go(this::hvScreen));
+        Progress.listener = t -> onScreen(s, () -> prog.setText(t));
+        worker.submit(() -> {
+            int warns = 0, errs = 0;
+            try {
+                // 1. ошибки двигателя
+                set.accept("dtc", new String[]{"◐", "run", "читаю…"});
+                try {
+                    dtcWork();
+                    int n = dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+                    boolean notReady = readiness != null && readiness.notReady >= 2;
+                    if (n > 0 || notReady) warns++;
+                    set.accept("dtc", new String[]{n > 0 || notReady ? "!" : "✓", n > 0 || notReady ? "warn" : "ok",
+                            (n == 0 ? "ошибок нет" : "ошибок: " + n) + (milOn ? " · лампа горит" : "")
+                                    + (readiness != null ? " · готовность " + (readiness.supported - readiness.notReady) + "/" + readiness.supported : "")});
+                } catch (IOException e) {
+                    throw e;
+                } catch (Exception e) {
+                    errs++;
+                    AppLog.logError("полная проверка: ошибки", e);
+                    set.accept("dtc", new String[]{"✗", "err", "не получилось: " + e.getMessage()});
+                }
+                if (screen != s) return;
+                // 2. все блоки
+                if (!obd.can) {
+                    set.accept("mod", new String[]{"—", "skip", "у K-line — пропущено"});
+                } else {
+                    set.accept("mod", new String[]{"◐", "run", "ищу блоки…"});
+                    boolean vag = EcuScanner.maybeVag(lastVin) || Odometer.isVag(carMake());
+                    modules = AllModules.scan(obd, vag);
+                    int f = 0;
+                    for (AllModules.Module m : modules) f += m.faults.size();
+                    if (f > 0) warns++;
+                    set.accept("mod", new String[]{f > 0 ? "!" : "✓", f > 0 ? "warn" : "ok", "блоков: " + modules.size() + (f == 0 ? " · ошибок нет" : " · ошибок: " + f)});
+                }
+                if (screen != s) return;
+                ModelData.Model m = model();
+                // 3. пробег
+                if (!obd.can) {
+                    set.accept("odo", new String[]{"—", "skip", "у K-line — «Глубокий поиск пробега»"});
+                } else {
+                    set.accept("odo", new String[]{"◐", "run", "читаю пробег…"});
+                    mileage = Checks.mileage(obd, carMake(), carModel(), m, carYear());
+                    boolean w = !mileage.warnings.isEmpty();
+                    if (w) warns++;
+                    set.accept("odo", new String[]{w ? "!" : mileage.current.isEmpty() ? "?" : "✓", w ? "warn" : mileage.current.isEmpty() ? "skip" : "ok", mileage.verdict});
+                }
+                if (screen != s) return;
+                // 4. узлы
+                if (!obd.can || m == null) {
+                    set.accept("cond", new String[]{"—", "skip", m == null ? "нужна модель в базе — нажмите, чтобы выбрать" : "у K-line — пропущено"});
+                    if (m == null) onScreen(s, () -> rows.get("cond").setOnClickListener(v -> go(this::modelPickScreen)));
+                } else {
+                    set.accept("cond", new String[]{"◐", "run", "читаю узлы…"});
+                    condition = Checks.condition(obd, m, carYear());
+                    int n = 0;
+                    for (List<ModelData.Value> l : condition.values()) n += l.size();
+                    set.accept("cond", new String[]{n > 0 ? "✓" : "?", n > 0 ? "ok" : "skip", n > 0 ? "прочитано показателей: " + n : "узлы не ответили"});
+                }
+                if (screen != s) return;
+                // 5. батарея
+                if (!obd.can || m == null || !Checks.hasHv(m, carYear())) {
+                    set.accept("hv", new String[]{"—", "skip", m == null ? "нужна модель в базе" : "не гибрид / нет данных в базе"});
+                } else {
+                    set.accept("hv", new String[]{"◐", "run", "читаю батарею…"});
+                    hv = Checks.hv(obd, m, carYear());
+                    String v = Checks.hvVerdict(hv);
+                    if (v.startsWith("⚠")) warns++;
+                    set.accept("hv", new String[]{v.startsWith("⚠") ? "!" : v.startsWith("✓") ? "✓" : "?", v.startsWith("⚠") ? "warn" : v.startsWith("✓") ? "ok" : "skip", v});
+                }
+            } catch (IOException e) {
+                AppLog.logError("полная проверка", e);
+                connected = false;
+                errs++;
+                onScreen(s, () -> done.addView(errorCard("Проверка прервана", "Связь с адаптером потеряна: " + e.getMessage(), this::onConnectClicked)));
+                return;
+            } catch (Exception e) {
+                AppLog.logError("полная проверка", e);
+                errs++;
+            } finally {
+                Progress.listener = null;
+            }
+            final int w = warns, er = errs;
+            onScreen(s, () -> {
+                prog.setText("");
+                LinearLayout sum = ui.card();
+                sum.addView(ui.text(w == 0 && er == 0 ? "✓ Серьёзных замечаний нет" : "Замечаний: " + w + (er > 0 ? " · не получилось: " + er : ""),
+                        18f, w == 0 && er == 0 ? Ui.GREEN : Ui.ORANGE, true));
+                sum.addView(ui.text("Нажмите на шаг, чтобы открыть подробности. Всё попало в отчёт.", 12.5f, Ui.TEXT2, false));
+                done.addView(sum);
+                LinearLayout btns = ui.hbox();
+                btns.setPadding(0, ui.dp(12), 0, 0);
+                LinearLayout.LayoutParams p1 = Ui.weight(1);
+                p1.rightMargin = ui.dp(6);
+                btns.addView(ui.button("📤  Отчёт", Ui.PRIMARY, true, () -> go(this::reportScreen)), p1);
+                LinearLayout.LayoutParams p2 = Ui.weight(1);
+                p2.leftMargin = ui.dp(6);
+                btns.addView(ui.button("Готово", Ui.TEXT2, false, this::onBackPressed), p2);
+                done.addView(btns);
+            });
+        });
     }
 
     // ============================== что поддерживается ==============================
@@ -1748,14 +2355,9 @@ public class MainActivity extends Activity {
         if (!lastLiveText.isEmpty()) sb.append(lastLiveText).append("\n");
         if (!lastScanText.isEmpty()) sb.append(lastScanText);
         if (modules != null) sb.append("\n").append(AllModules.report(modules));
-        if (odoReadings != null) {
-            sb.append("\nПРОБЕГ ПО БЛОКАМ\n");
-            for (Odometer.Reading r : odoReadings) {
-                sb.append(String.format(Locale.ROOT, "  %s %s: %.0f км%s (%s)%n", r.module, r.name, r.km,
-                        r.unitNote.isEmpty() ? "" : " = " + r.unitNote, r.source));
-            }
-            sb.append(Odometer.verdict(odoReadings)).append("\n");
-        }
+        if (mileage != null) sb.append("\n").append(Checks.mileageReport(mileage));
+        if (condition != null) sb.append("\n").append(Checks.conditionReport(condition));
+        if (hv != null) sb.append("\n").append(Checks.hvReport(hv));
         return sb.toString();
     }
 
