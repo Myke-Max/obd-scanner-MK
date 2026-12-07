@@ -149,18 +149,32 @@ public final class ToyotaScanner {
     private static final long NEAR_MIN = 150000, NEAR_MAX = 450000;
     private static final List<String> near = new ArrayList<>();
 
+    /**
+     * 3.10.3: окно байтов похоже на байты состояния, а не на счётчик: два байта из трёх-четырёх нулевые
+     * («20 00 00» давало ложные 200 000 км) или все байты одинаковые («40 40 40»).
+     */
+    static boolean flagLike(List<Integer> r, int i, int n) {
+        int zeros = 0;
+        boolean same = true;
+        for (int k = 0; k < n; k++) {
+            if (r.get(i + k) == 0) zeros++;
+            if (!r.get(i + k).equals(r.get(i))) same = false;
+        }
+        return zeros >= 2 || same;
+    }
+
     /** Ищет в ответе числа 150–450 тыс. в разных записях: 3 и 4 байта прямо и обратно, BCD. */
     private static void nearKm(List<Integer> r, int start, String where) {
         for (int i = start; i < r.size(); i++) {
             int left = r.size() - i;
-            if (left >= 3) {
+            if (left >= 3 && !flagLike(r, i, 3)) {
                 long be = ((long) r.get(i) << 16) | (r.get(i + 1) << 8) | r.get(i + 2);
                 long le = ((long) r.get(i + 2) << 16) | (r.get(i + 1) << 8) | r.get(i);
                 nearAdd(be, where, i - start, "3 байта");
                 nearAdd(le, where, i - start, "3 байта обратно");
                 nearAdd(bcd(r, i, 3), where, i - start, "BCD 3 байта");
             }
-            if (left >= 4) {
+            if (left >= 4 && !flagLike(r, i, 4)) {
                 long be = ((long) r.get(i) << 24) | ((long) r.get(i + 1) << 16) | (r.get(i + 2) << 8) | r.get(i + 3);
                 long le = ((long) r.get(i + 3) << 24) | ((long) r.get(i + 2) << 16) | (r.get(i + 1) << 8) | r.get(i);
                 nearAdd(be, where, i - start, "4 байта");
@@ -173,6 +187,7 @@ public final class ToyotaScanner {
 
     private static void nearAdd(long v, String where, int pos, String how) {
         if (v < NEAR_MIN || v > NEAR_MAX) return;
+        if (v % 10000 == 0 || v % 4096 == 0) return;   // 3.10.3: круглые числа — почти всегда флаги, а не пробег
         String s = v + " км — " + where + ", байт " + pos + " (" + how + ")";
         if (near.contains(s)) return;
         near.add(s);
@@ -298,7 +313,7 @@ public final class ToyotaScanner {
         List<Integer> responders = new ArrayList<>();
         AppLog.log("K-line: проход " + pass + " — " + how);
         for (int tt = 0x01; tt <= 0xEF; tt++) {
-            Progress.outer = "Проход " + pass + " из 4: поиск блоков (" + how + ")";
+            Progress.outer = "Проход " + pass + " из 4: поиск блоков (" + how + ")" + (pass < 4 ? " · потом чтение найденных и ещё проходов: " + (4 - pass) : " · потом чтение найденных — и конец");
             Progress.set("адрес " + String.format(Locale.ROOT, "%02X", tt), tt, 0xEF);
             if (klineSelect(obd, tt, tester, toyota9600)) {
                 responders.add(tt);
@@ -320,7 +335,7 @@ public final class ToyotaScanner {
         int k = 0;
         for (int tt : responders) {
             Progress.outer = String.format(Locale.ROOT, "Проход %d из 4: чтение найденных блоков — блок %d из %d (адрес %02X)%s",
-                    pass, ++k, responders.size(), tt, pass < 4 ? ", потом следующий проход" : "");
+                    pass, ++k, responders.size(), tt, pass < 4 ? " · потом ещё проходов: " + (4 - pass) : " · последний проход");
             if (done.contains(tt)) {
                 sb.append(String.format(Locale.ROOT, "  блок %02X: уже прочитан в прошлом проходе%n", tt));
                 continue;

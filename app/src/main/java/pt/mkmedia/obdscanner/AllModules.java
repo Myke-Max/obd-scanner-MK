@@ -155,6 +155,27 @@ final class AllModules {
         return found;
     }
 
+    /** Блок двигателя или коробки (стандартные адреса 7E0–7E7). */
+    static boolean powertrain(Module m) {
+        return m.tx >= 0x7E0 && m.tx <= 0x7E7;
+    }
+
+    /**
+     * 3.10.3: описание кода блока. Стандартное значение кода P — про двигатель; у других блоков (центральная
+     * электроника и т. п.) такой код значит своё, и общее описание («распредвал» и т. п.) вводило в заблуждение.
+     */
+    static String faultText(Module m, String code, String make) {
+        if (!applies(m, code))
+            return "Код блока «" + m.title() + "». Общее значение " + code.substring(0, 5) + " относится к двигателю, к этому блоку оно не подходит; "
+                    + "расшифровки производителя для этого блока в открытых базах нет.";
+        return DtcDatabase.describe(code.substring(0, 5), make);
+    }
+
+    /** Подходит ли общее описание кода к этому блоку. */
+    static boolean applies(Module m, String code) {
+        return !code.startsWith("P") || powertrain(m);
+    }
+
     private static void readFaults(ObdConnection obd, Module m) throws IOException {
         List<Integer> r = EcuScanner.udsRequest(obd, "1902FF", 4000);
         if (r != null && r.size() >= 3 && r.get(0) == 0x59) {
@@ -234,7 +255,7 @@ final class AllModules {
                 sb.append("ошибок ").append(m.faults.size()).append("\n");
                 for (Fault f : m.faults) {
                     sb.append("  ").append(f.code).append(" (").append(f.state).append(") — ")
-                            .append(DtcDatabase.describe(f.code.substring(0, 5), make)).append("\n");
+                            .append(faultText(m, f.code, make)).append("\n");
                 }
                 total += m.faults.size();
             }

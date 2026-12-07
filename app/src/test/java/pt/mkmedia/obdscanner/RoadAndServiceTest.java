@@ -146,4 +146,25 @@ public class RoadAndServiceTest {
             Progress.outer = null;
         }
     }
+
+    @Test
+    public void etaAndFlagBytes() {
+        assertEquals("", Progress.eta(1000, 2, 100));
+        assertEquals("ещё ≈ 3 мин", Progress.eta(60000, 100, 300));
+        assertEquals("ещё ≈ 30 с", Progress.eta(10000, 10, 30));
+        assertTrue(ToyotaScanner.flagLike(Arrays.asList(0x20, 0x00, 0x00), 0, 3));
+        assertTrue(ToyotaScanner.flagLike(Arrays.asList(0x40, 0x40, 0x40), 0, 3));
+        assertTrue(!ToyotaScanner.flagLike(Arrays.asList(0x03, 0xF7, 0xA7), 0, 3));   // 259 999 км — похоже на счётчик
+    }
+
+    @Test
+    public void nonEngineModuleCodes() {
+        AllModules.Module bcm = new AllModules.Module(0x70E, 0x778);
+        bcm.name = "Центральная электроника";
+        AllModules.Module eng = new AllModules.Module(0x7E0, 0x7E8);
+        assertTrue(!AllModules.applies(bcm, "P001A-07"));
+        assertTrue(AllModules.faultText(bcm, "P001A-07", "Skoda").contains("не подходит"));
+        assertTrue(AllModules.applies(eng, "P0014-5C"));
+        assertTrue(AllModules.applies(bcm, "B1095-F0"));
+    }
 }

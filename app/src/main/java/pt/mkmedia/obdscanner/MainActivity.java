@@ -3243,11 +3243,14 @@ public class MainActivity extends Activity {
                     fr.addView(ui.text(f.code, 15f, Ui.ORANGE, true), Ui.weight(1));
                     fr.addView(ui.chip(f.state, f.state.equals("активна") ? Ui.RED : Ui.ORANGE));
                     card.addView(fr);
-                    TextView d = ui.text(DtcDatabase.describe(f.code.substring(0, 5), carMake()) + "  ›", 13f, Ui.TEXT2, false);
+                    boolean ok = AllModules.applies(m, f.code);
+                    TextView d = ui.text(AllModules.faultText(m, f.code, carMake()) + (ok ? "  ›" : ""), 13f, Ui.TEXT2, false);
                     d.setPadding(0, ui.dp(2), 0, ui.dp(8));
                     card.addView(d);
-                    fr.setOnClickListener(v -> openCode(f.code));
-                    d.setOnClickListener(v -> openCode(f.code));
+                    if (ok) {   // подробности кода (причины, признаки) — только если общее описание к блоку подходит
+                        fr.setOnClickListener(v -> openCode(f.code));
+                        d.setOnClickListener(v -> openCode(f.code));
+                    }
                 }
                 List<AllModules.Module> one = new ArrayList<>();
                 one.add(m);
