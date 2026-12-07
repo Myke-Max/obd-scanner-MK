@@ -163,7 +163,7 @@ public class UiWalkTest {
                 {"batteryScreen", "Аккумулятор", "Сейчас на разъёме"},
                 {"mode06Screen", "Тесты", "тестов", "Не пройдено"},
                 {"reportScreen", "Отчёт", "ОТЧЁТ OBD"},
-                {"historyScreen", "История", "Проверка", "История пуста"},
+                {"historyScreen", "История", "ошибок", "История пуста"},
                 {"garageScreen", "Гараж", "Добавить машину"},
                 {"modelPickScreen", "Модель в базе", "Модель"},
                 {"settingsScreen", "Настройки", "Telegram"},
