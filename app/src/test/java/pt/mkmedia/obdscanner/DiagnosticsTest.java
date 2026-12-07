@@ -83,7 +83,7 @@ public class DiagnosticsTest {
 
     @Test
     public void dtcDescriptionsAndSeverity() {
-        assertTrue(DtcDatabase.describe("P0420").contains("катализатор"));
+        assertTrue(DtcDatabase.describe("P0420").toLowerCase().contains("катализатор"));
         assertEquals(2, DtcDatabase.severity("P0301"));
         assertEquals(0, DtcDatabase.severity("P0455"));
         assertTrue(DtcDatabase.describe("P1234").startsWith("Ошибка, специфичная для марки"));
