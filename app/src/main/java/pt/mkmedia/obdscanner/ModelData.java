@@ -417,7 +417,7 @@ final class ModelData {
                     || s.metric.equals("engineOilTemperature");
             case "trans": return s.metric.equals("transmissionFluidTemperature") || s.metric.equals("gear")
                     || s.metric.equals("gearSelector") || TRANSMISSION.matcher(n).find();
-            case "bat12": return !isHvCell(s) && !p("\\bhv\\b|traction|high.voltage|cell").matcher(n).find()
+            case "bat12": return !isHvCell(s) && !p("\\bhv\\b|traction|high.voltage|cell|inverter|motor|temperature").matcher(n).find()
                     && (s.metric.equals("starterBatteryVoltage") || (s.path.equals("Electrical") && s.unit.equals("volts"))
                     || p("(?<!#)\\b12 ?v\\b|alternator|generator|charging (voltage|current)|auxiliary battery|\\bb\\+ battery").matcher(n).find());
             case "tires": return s.path.startsWith("Tires") || (TPMS.matcher(n).find() && (s.unit.equals("kilopascal")

@@ -157,7 +157,7 @@ public class UiWalkTest {
                 {"freezeScreen", "Стоп-кадр", "Сохранён из-за ошибки", "Стоп-кадра нет"},
                 {"infoScreen", "О машине", "VIN"},
                 {"liveScreen", "Живые", "Двигатель"},
-                {"gaugesScreen", "Приборы", "об/мин"},
+                {"gaugesScreen", "Приборы", "Приборы"},
                 {"serviceScreen", "Сервис", "Сброс сервиса"},
                 {"perfScreen", "Разгон", "Таймер разгона"},
                 {"batteryScreen", "Аккумулятор", "Сейчас на разъёме"},

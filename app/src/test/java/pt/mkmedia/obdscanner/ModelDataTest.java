@@ -180,7 +180,7 @@ public class ModelDataTest {
                         assertFalse(m[1] + ": " + s.name, n.contains("regenerative") || n.contains("brak"));
                     }
                     if (ModelData.inTopic("bat12", s)) {
-                        assertFalse(m[1] + ": " + s.name, n.contains("cell") || ModelData.isHvCell(s));
+                        assertFalse(m[1] + ": " + s.name, n.contains("cell") || n.contains("inverter") || ModelData.isHvCell(s));
                     }
                     if (ModelData.inTopic("oil", s)) {
                         assertFalse(m[1] + ": " + s.name, n.contains("contactor") || n.equals("inspection mode"));
