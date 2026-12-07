@@ -92,6 +92,39 @@ public class UiWalkTest {
         idle(200);
     }
 
+    private static View find(View v, String text) {
+        if (v instanceof TextView && text.contentEquals(((TextView) v).getText())) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View r = find(g.getChildAt(i), text);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    /** Снимок отдельного окна (диалога). */
+    private void shotView(String name, View v) {
+        try {
+            int w = Math.max(1, v.getWidth()), h = Math.max(1, v.getHeight());
+            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            c.drawColor(0xFF808080);
+            v.draw(c);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.PNG, 100, bo);
+            String s = Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+            int part = 0;
+            for (int i = 0; i < s.length(); i += 6000) {
+                System.out.println("SHOT " + name + " " + (part++) + " " + s.substring(i, Math.min(s.length(), i + 6000)));
+            }
+            System.out.println("SHOT " + name + " END");
+        } catch (Throwable t) {
+            System.out.println("SHOT " + name + " FAILED " + t);
+        }
+    }
+
     /** Снимок: верхняя строка и всё содержимое экрана целиком (до 3000 точек). */
     private void shot(String name) {
         try {
@@ -179,6 +212,22 @@ public class UiWalkTest {
             assertTrue(sc[0] + " — нет ожидаемого текста " + java.util.Arrays.toString(want) + "\n" + t, ok);
             back();
         }
+        // 3.6: описание кода марки из открытой базы и окно кода с кнопкой «Перевести»
+        go("dtcScreen");
+        t = waitText(30000, "Найдено ошибок");
+        assertTrue(t, t.contains("Air/Fuel Sensor Circuit Range Performance Bank 1 Sensor 1"));
+        View code = find(a.findViewById(android.R.id.content), "P1130");
+        assertTrue("нет карточки P1130", code != null);
+        ((View) code.getParent().getParent()).performClick();
+        idle(300);
+        android.app.AlertDialog dlg = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue("окно кода не открылось", dlg != null && dlg.isShowing());
+        String msg = String.valueOf(shadowOf(dlg).getMessage());
+        assertTrue(msg, msg.contains("Air/Fuel Sensor") && msg.contains("Wal33D") && msg.contains("Toyota"));
+        assertTrue(dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString().equals("Перевести"));
+        shotView(String.format("%02d_dtc_dialog", n++), dlg.getWindow().getDecorView());
+        dlg.dismiss();
+        back();
         // раздел данных модели
         go("modelDataScreen");
         waitText(10000, "Разделы");

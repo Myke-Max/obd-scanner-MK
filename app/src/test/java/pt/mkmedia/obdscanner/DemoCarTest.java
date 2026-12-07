@@ -49,7 +49,7 @@ public class DemoCarTest {
     @Test
     public void dtcReadinessFreezeAndClear() throws Exception {
         assertEquals(Arrays.asList("P0420", "P0171"), ObdParser.parseDtcs(ObdParser.findData(car.send("03", 1000), 3, -1), true));
-        assertEquals(Arrays.asList("P0300"), ObdParser.parseDtcs(ObdParser.findData(car.send("07", 1000), 7, -1), true));
+        assertEquals(Arrays.asList("P0300", "P1130"), ObdParser.parseDtcs(ObdParser.findData(car.send("07", 1000), 7, -1), true));
         List<Integer> st = ObdParser.findData(car.send("0101", 1000), 1, 0x01);
         assertTrue((st.get(0) & 0x80) != 0);                                   // лампа горит
         assertEquals(0, ObdParser.readiness(st).notReady);

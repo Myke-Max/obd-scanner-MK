@@ -788,11 +788,12 @@ public class MainActivity extends Activity {
             c.addView(t);
             return;
         }
-        String make = Garage.current(this) != null ? Garage.current(this).make : "";
+        String make = carMake();
         for (String code : codes) {
             int sev = DtcDatabase.severity(code);
             int sc = sev == 2 ? Ui.RED : sev == 1 ? Ui.ORANGE : Ui.YELLOW;
-            String desc = DtcDatabase.describe(code);
+            String desc = DtcDatabase.describe(code, make);
+            String en = DtcDatabase.hasRussian(code) ? null : DtcDatabase.english(code, make);
             LinearLayout card = ui.card();
             card.setBackground(ui.ripple(ui.rrStroke(Ui.SURFACE, Ui.alpha(sc, 0x66), 16)));
             LinearLayout head = ui.hbox();
@@ -802,20 +803,29 @@ public class MainActivity extends Activity {
             TextView d = ui.text(desc, 14f, Ui.TEXT, false);
             d.setPadding(0, ui.dp(6), 0, 0);
             card.addView(d);
-            card.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(code).setMessage(desc
-                            + "\n\nТочная причина зависит от машины. Поиск покажет, что пишут владельцы этой марки.")
-                    .setPositiveButton("Искать в интернете", (dl, w) -> {
-                        try {
-                            String q = URLEncoder.encode(code + " " + make, "UTF-8");
-                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + q)));
-                        } catch (Exception e) {
-                            toast("Не открылся браузер");
-                        }
-                    })
-                    .setNegativeButton("Закрыть", null).show());
+            card.setOnClickListener(v -> {
+                AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(code).setMessage((en != null
+                                ? en + "\n\nОписание — по-английски, из открытой базы кодов (" + DtcDatabase.EN_SOURCE + ")"
+                                + (DtcDatabase.standard(code) ? "." : " для марки " + make + ".")
+                                : desc)
+                                + "\n\nТочная причина зависит от машины. Поиск покажет, что пишут владельцы этой марки.")
+                        .setPositiveButton("Искать в интернете", (dl, w) -> openUrl("https://www.google.com/search?q=", code + " " + make))
+                        .setNegativeButton("Закрыть", null);
+                if (en != null) b.setNeutralButton("Перевести", (dl, w) -> openUrl("https://translate.google.com/?sl=en&tl=ru&op=translate&text=", en));
+                b.show();
+            });
             c.addView(card, ui.matchTop(0));
             View gap = new View(this);
             c.addView(gap, new LinearLayout.LayoutParams(1, ui.dp(8)));
+        }
+    }
+
+    private void openUrl(String base, String q) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(base + URLEncoder.encode(q, "UTF-8"))));
+        } catch (Exception e) {
+            AppLog.log("Не открылся браузер: " + e);
+            toast("Не открылся браузер");
         }
     }
 
@@ -839,6 +849,7 @@ public class MainActivity extends Activity {
     /** Чтение ошибок двигателя, готовности и (у VAG) остальных блоков — в фоновом потоке. 3.5: отдельно, для полной проверки. */
     private void dtcWork() throws IOException {
         StringBuilder sb = new StringBuilder();
+        DtcDatabase.preload();   // описания кодов — заранее, не в главном потоке
         if (lastVin.isEmpty()) {
             String vin = ObdParser.parseVin(obd.send("0902", 6000));
             if (VehicleCatalog.validVin(vin)) lastVin = vin;
@@ -870,7 +881,7 @@ public class MainActivity extends Activity {
             AppLog.log("Ошибки режим " + sec[0] + ": " + codes);
             sb.append(sec[1]).append(":\n");
             if (codes.isEmpty()) sb.append("  — нет —\n");
-            for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code)).append("\n");
+            for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code, carMake())).append("\n");
             sb.append("\n");
         }
         StringBuilder extra = new StringBuilder();
@@ -1193,6 +1204,7 @@ public class MainActivity extends Activity {
         runTask(() -> {
             List<String[]> rows = new ArrayList<>();
             String cause = "";
+            DtcDatabase.preload();
             List<Integer> d = ObdParser.findData(obd.send("020200", 4000), 2, 0x02);
             if (d != null && d.size() >= 3 && (d.get(1) != 0 || d.get(2) != 0)) cause = ObdParser.dtcCode(d.get(1), d.get(2));
             int[] want = {0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x2F, 0x33, 0x42, 0x46, 0x5C, 0x1F};
@@ -1216,7 +1228,7 @@ public class MainActivity extends Activity {
                 if (!causeF.isEmpty()) {
                     LinearLayout h = ui.card();
                     h.addView(ui.text("Сохранён из-за ошибки " + causeF, 16f, Ui.ORANGE, true));
-                    h.addView(ui.text(DtcDatabase.describe(causeF), 13.5f, Ui.TEXT, false));
+                    h.addView(ui.text(DtcDatabase.describe(causeF, carMake()), 13.5f, Ui.TEXT, false));
                     c.addView(h);
                 }
                 c.addView(ui.label("Состояние двигателя в тот момент"));
@@ -2060,7 +2072,7 @@ public class MainActivity extends Activity {
                     fr.addView(ui.text(f.code, 15f, Ui.ORANGE, true), Ui.weight(1));
                     fr.addView(ui.chip(f.state, f.state.equals("активна") ? Ui.RED : Ui.ORANGE));
                     card.addView(fr);
-                    TextView d = ui.text(DtcDatabase.describe(f.code.substring(0, 5)), 13f, Ui.TEXT2, false);
+                    TextView d = ui.text(DtcDatabase.describe(f.code.substring(0, 5), carMake()), 13f, Ui.TEXT2, false);
                     d.setPadding(0, ui.dp(2), 0, ui.dp(8));
                     card.addView(d);
                 }
@@ -2365,7 +2377,7 @@ public class MainActivity extends Activity {
         }
         if (!lastLiveText.isEmpty()) sb.append(lastLiveText).append("\n");
         if (!lastScanText.isEmpty()) sb.append(lastScanText);
-        if (modules != null) sb.append("\n").append(AllModules.report(modules));
+        if (modules != null) sb.append("\n").append(AllModules.report(modules, carMake()));
         if (mileage != null) sb.append("\n").append(Checks.mileageReport(mileage));
         if (condition != null) sb.append("\n").append(Checks.conditionReport(condition));
         if (hv != null) sb.append("\n").append(Checks.hvReport(hv));

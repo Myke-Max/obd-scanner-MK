@@ -94,6 +94,7 @@ final class AllModules {
 
     /** Найти блоки и прочитать их ошибки. Только чтение. */
     static List<Module> scan(ObdConnection obd, boolean vag) throws IOException {
+        DtcDatabase.preload();   // описания кодов — заранее, не в главном потоке
         List<int[]> pairs = new ArrayList<>();
         for (int tx = 0x700; tx <= 0x7F7; tx++) {
             if (tx == 0x7DF || (tx >= 0x7E8 && tx <= 0x7EF)) continue; // общий запрос и ответы двигателя/коробки
@@ -202,7 +203,7 @@ final class AllModules {
     }
 
     /** Текст для отчёта. */
-    static String report(List<Module> mods) {
+    static String report(List<Module> mods, String make) {
         StringBuilder sb = new StringBuilder("ОШИБКИ ВСЕХ БЛОКОВ\n\n");
         int total = 0;
         for (Module m : mods) {
@@ -212,7 +213,7 @@ final class AllModules {
                 sb.append("ошибок ").append(m.faults.size()).append("\n");
                 for (Fault f : m.faults) {
                     sb.append("  ").append(f.code).append(" (").append(f.state).append(") — ")
-                            .append(DtcDatabase.describe(f.code.substring(0, 5))).append("\n");
+                            .append(DtcDatabase.describe(f.code.substring(0, 5), make)).append("\n");
                 }
                 total += m.faults.size();
             }

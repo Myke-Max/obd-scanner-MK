@@ -1,7 +1,14 @@
 package pt.mkmedia.obdscanner;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPInputStream;
 
 /** Описания самых частых кодов ошибок простым языком. */
 public final class DtcDatabase {
@@ -278,6 +285,91 @@ public final class DtcDatabase {
         if (code.matches("P030[0-8]|P0217|P0219|P0234|P0335|P0520|P0524|P0601|P0606|P0087|P0088|P2463")) return 2;
         if (code.startsWith("P044") || code.startsWith("P045")) return 0;
         return 1;
+    }
+
+    // ---------------- 3.6: открытая база кодов (github.com/Wal33D/dtc-database, MIT), по-английски ----------------
+
+    static final String EN_SOURCE = "github.com/Wal33D/dtc-database, MIT";
+    /** код → строки «МАРКА\tописание». */
+    private static Map<String, List<String[]>> en;
+
+    /** Марка в приложении → названия в базе (по порядку). Только где коды у марок действительно общие. */
+    private static final String[][] MAKES = {
+            {"Toyota", "TOYOTA", "LEXUS"}, {"Lexus", "LEXUS", "TOYOTA"},
+            {"Volkswagen", "VOLKSWAGEN"}, {"Audi", "AUDI", "VOLKSWAGEN"}, {"Seat", "VOLKSWAGEN"}, {"Skoda", "VOLKSWAGEN"}, {"Cupra", "VOLKSWAGEN"},
+            {"Ford", "FORD"}, {"Lincoln", "LINCOLN", "FORD"},
+            {"Chevrolet", "CHEVY", "GM"}, {"Buick", "BUICK", "GM"}, {"Cadillac", "CADILLAC", "GM"}, {"GMC", "GMC", "GM"},
+            {"Chrysler", "CHRYSLER"}, {"Dodge", "DODGE", "CHRYSLER"}, {"Jeep", "JEEP", "CHRYSLER"}, {"RAM", "DODGE", "CHRYSLER"},
+            {"BMW", "BMW"}, {"Mini", "BMW"}, {"Mazda", "MAZDA"}, {"Jaguar", "JAGUAR"},
+            {"Honda", "HONDA", "ACURA"}, {"Nissan", "NISSAN", "INFINITI"}, {"Infiniti", "INFINITI", "NISSAN"},
+            {"Subaru", "SUBARU"}, {"Kia", "KIA"}, {"Mitsubishi", "MITSUBISHI"}, {"Mercedes-Benz", "MERCEDES"}, {"Suzuki", "SUZUKI"},
+    };
+
+    /** Стандартный код (одинаковый у всех марок): P0, P2, P34–P39, C0, B0, U0, U3. */
+    static boolean standard(String code) {
+        if (code == null || code.length() < 5) return false;
+        char s = code.charAt(0), k = code.charAt(1);
+        if (k == '0') return true;
+        if (s == 'P' && k == '2') return true;
+        if (s == 'P' && k == '3') return code.charAt(2) >= '4' && code.charAt(2) <= '9';
+        return s == 'U' && k == '3';
+    }
+
+    /** Загрузить базу (≈16 тыс. строк). Вызывать из фонового потока; повторный вызов ничего не делает. */
+    static synchronized void preload() {
+        if (en != null) return;
+        Map<String, List<String[]>> m = new HashMap<>(20000);
+        try (InputStream raw = DtcDatabase.class.getClassLoader().getResourceAsStream("dtc_en.tsv.gz")) {
+            if (raw == null) throw new IllegalStateException("нет файла dtc_en.tsv.gz");
+            BufferedReader r = new BufferedReader(new InputStreamReader(new GZIPInputStream(raw), StandardCharsets.UTF_8));
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.startsWith("#")) continue;
+                String[] f = line.split("\t", 3);
+                if (f.length < 3) continue;
+                List<String[]> l = m.get(f[0]);
+                if (l == null) m.put(f[0], l = new ArrayList<>(1));
+                l.add(new String[]{f[1], f[2]});
+            }
+        } catch (Exception e) {
+            AppLog.log("База описаний кодов не загрузилась: " + e);
+        }
+        en = m;
+    }
+
+    /**
+     * Описание кода из открытой базы (по-английски) с учётом марки, или null.
+     * Коды марок (P1…, C1…, B1…, U1…) — только из раздела этой марки: у разных марок один код значит разное.
+     */
+    static String english(String code, String make) {
+        if (code == null || code.length() < 5) return null;
+        preload();
+        List<String[]> l = en.get(code.substring(0, 5).toUpperCase());
+        if (l == null) return null;
+        if (make != null) {
+            for (String[] mk : MAKES) {
+                if (!mk[0].equalsIgnoreCase(make.trim())) continue;
+                for (int i = 1; i < mk.length; i++) for (String[] e : l) if (e[0].equals(mk[i])) return e[1];
+            }
+        }
+        if (!standard(code)) return null;
+        for (String[] e : l) if (e[0].equals("GENERIC") && !e[1].equals("Manufacturer Controlled DTC")) return e[1];
+        return null;
+    }
+
+    /** Есть ли у кода своё описание по-русски (не общее «стандартная ошибка: …»). */
+    static boolean hasRussian(String code) {
+        return code != null && M.containsKey(code);
+    }
+
+    /**
+     * Описание для экрана: по-русски, если есть; иначе — из открытой базы (англ.) с пометкой; иначе — общее по типу кода.
+     */
+    public static String describe(String code, String make) {
+        if (hasRussian(code)) return M.get(code);
+        String e = english(code, make);
+        if (e != null) return e + " (по-английски, из открытой базы кодов)";
+        return describe(code);
     }
 
     public static String describe(String code) {
