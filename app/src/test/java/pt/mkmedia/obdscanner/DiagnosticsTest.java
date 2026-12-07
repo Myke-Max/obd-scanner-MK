@@ -145,7 +145,7 @@ public class DiagnosticsTest {
         assertEquals("P0133", eng.faults.get(0).code);
         assertNull(AllModules.clear(obd, abs));
         assertNull(AllModules.clear(obd, eng));
-        assertTrue(AllModules.report(m).contains("ошибок: 2"));
+        assertTrue(AllModules.report(m, "").contains("ошибок: 2"));
     }
 
     @Test
