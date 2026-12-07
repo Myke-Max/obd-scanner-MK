@@ -192,6 +192,8 @@ public class UiWalkTest {
                 {"liveScreen", "Живые", "Двигатель"},
                 {"gaugesScreen", "Приборы", "Приборы"},
                 {"serviceScreen", "Сервис", "Сброс сервиса"},
+                {"alarmsScreen", "Тревоги", "Перегрев"},
+                {"tripsScreen", "Записи", "Записей пока нет", "КБ"},
                 {"perfScreen", "Разгон", "Таймер разгона"},
                 {"batteryScreen", "Аккумулятор", "Сейчас на разъёме"},
                 {"mode06Screen", "Тесты", "тестов", "Не пройдено"},
@@ -256,6 +258,55 @@ public class UiWalkTest {
         shot(String.format("%02d_engine_test_result", n++));
         assertTrue(t, t.contains("Бедная смесь на холостом") && t.contains("Катализатор работает"));
         back();
+        // 3.10: техосмотр на экране готовности (коды уже прочитаны)
+        go("readinessScreen");
+        t = waitText(30000, "По данным OBD", "Могут не пропустить", "Не пройдёт");
+        shot(String.format("%02d_readiness_inspection", n++));
+        assertTrue(t, t.contains("Техосмотр") || t.contains("ТЕХОСМОТР") || t.toLowerCase().contains("техосмотр"));
+        back();
+        // 3.10: запись поездки в живых данных
+        go("liveScreen");
+        waitText(10000, "Записать поездку");
+        View rec = find(a.findViewById(android.R.id.content), "⏺  Записать поездку");
+        assertTrue("нет кнопки записи", rec != null);
+        rec.performClick();
+        t = waitText(15000, "строк 5", "строк 6", "строк 7");
+        shot(String.format("%02d_live_recording", n++));
+        back();   // запись закрывается при уходе с экрана
+        idle(1500);
+        java.util.List<java.io.File> trips = TripLog.list(TripLog.dir(a.getFilesDir()));
+        assertTrue("запись не сохранилась", !trips.isEmpty());
+        java.lang.reflect.Field tf = MainActivity.class.getDeclaredField("tripFile");
+        tf.setAccessible(true);
+        tf.set(a, trips.get(0));
+        go("tripScreen");
+        t = waitText(10000, "Длительность");
+        shot(String.format("%02d_trip", n++));
+        assertTrue(t, t.contains("Длительность") && t.contains("макс"));
+        back();
+        // 3.10: напоминания о сервисе для машины из гаража
+        Garage.Car mine = Garage.newCar();
+        mine.make = "Toyota";
+        mine.model = "Corolla";
+        mine.fuel = "Бензин";
+        Garage.save(a, mine);
+        Garage.setCurrent(a, mine.id);
+        ServicePlan.Plan sp = ServicePlan.load(a, mine);
+        sp.nowKm = 120000;
+        sp.items.get(0).lastKm = 106000;
+        sp.items.get(0).lastTime = System.currentTimeMillis() - 100 * ServicePlan.DAY;
+        ServicePlan.save(a, mine, sp);
+        go("serviceScreen");
+        t = waitText(5000, "Что и когда менять");
+        shot(String.format("%02d_service_plan", n++));
+        assertTrue(t, t.contains("через 1 000 км"));
+        back();
+        // 3.10: PDF-отчёт для покупки
+        java.lang.reflect.Method wp = MainActivity.class.getDeclaredMethod("writeBuyerPdf");
+        wp.setAccessible(true);
+        java.io.File pdf = (java.io.File) wp.invoke(a);
+        assertTrue("PDF не собрался", pdf != null && pdf.length() > 1000);
+        System.out.println("PDF " + pdf.getName() + " " + pdf.length());
         // раздел данных модели
         go("modelDataScreen");
         waitText(10000, "Разделы");

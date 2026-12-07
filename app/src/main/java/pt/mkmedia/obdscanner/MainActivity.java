@@ -333,45 +333,54 @@ public class MainActivity extends Activity {
             c.addView(fh);
         }
 
+        // 3.10: разделы по смыслу — покупка, диагностика, в дороге, обслуживание, справка
         c.addView(ui.label("Проверка при покупке"));
         c.addView(ui.pair(
                 ui.tile("📏", "Пробег и скрутка", mileage == null ? "Пробег в блоках, события, стирание ошибок" : mileage.verdict, Ui.CYAN, () -> { if (needConnection()) go(this::mileageScreen); }),
+                ui.tile("🧬", "Глубокий поиск пробега", "Для старых машин (K-line) и поиск по всем адресам", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); })));
+        c.addView(ui.pair(
+                ui.tile("🧩", "Все блоки", "Ошибки ABS, подушек, кузова и др. — и стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); }),
                 ui.tile("🛠", "Состояние узлов", "Сажевый фильтр, форсунки, масло, коробка, шины", Ui.ORANGE, () -> { if (needConnection()) go(this::conditionScreen); })));
         c.addView(ui.pair(
                 ui.tile("🔋", "Батарея гибрида", "Ячейки, здоровье и заряд высоковольтной батареи", Ui.GREEN, () -> { if (needConnection()) go(this::hvScreen); }),
-                ui.tile("🧩", "Все блоки", "Ошибки ABS, подушек, кузова и др. — и стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); })));
+                ui.tile("✅", "Готовность и техосмотр", readiness == null ? "Самопроверки двигателя · пройдёт ли техосмотр" : inspectionShort(), Ui.YELLOW, () -> { if (needConnection()) go(this::readinessScreen); })));
+        c.addView(ui.button("📄  Отчёт для покупки (PDF)", Ui.PRIMARY, false, this::buyerPdf), ui.matchTop(4));
 
         c.addView(ui.label("Диагностика"));
         c.addView(ui.pair(
                 ui.tile("⚠️", "Ошибки двигателя", dtcSummaryShort(), Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }),
-                ui.tile("✅", "Готовность систем", "Самопроверки двигателя — важно при покупке", Ui.YELLOW, () -> { if (needConnection()) go(this::readinessScreen); })));
+                ui.tile("🔬", "Тест двигателя", engineFindings == null ? "Скрытые неисправности, когда ошибок нет" : engineSummary(), Ui.GREEN, () -> { if (needConnection()) go(this::engineTestScreen); })));
         c.addView(ui.pair(
-                ui.tile("📸", "Стоп-кадр", "Данные в момент появления ошибки", Ui.ORANGE, () -> { if (needConnection()) go(this::freezeScreen); }),
+                ui.tile("🧪", "Тесты датчиков", "Самопроверки блока: лямбда, катализатор, пропуски", Ui.YELLOW, () -> { if (needConnection()) go(this::mode06Screen); }),
+                ui.tile("📸", "Стоп-кадр", "Данные в момент появления ошибки", Ui.ORANGE, () -> { if (needConnection()) go(this::freezeScreen); })));
+        c.addView(ui.pair(
+                ui.tile("🔋", "Аккумулятор и стартер", batteryText.isEmpty() ? "Напряжение, просадка и время прокрутки при пуске, зарядка" : batteryText, Ui.GREEN, () -> { if (needConnection()) go(this::batteryScreen); }),
                 ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
+
+        c.addView(ui.label("В дороге"));
         c.addView(ui.pair(
-                ui.tile("🔬", "Тест двигателя", engineFindings == null ? "Скрытые неисправности, когда ошибок нет" : engineSummary(), Ui.GREEN, () -> { if (needConnection()) go(this::engineTestScreen); }),
-                ui.tile("🧪", "Тесты датчиков", "Самопроверки блока: лямбда, катализатор, пропуски", Ui.YELLOW, () -> { if (needConnection()) go(this::mode06Screen); })));
+                ui.tile("📈", "Живые данные", "Датчики с графиками · запись поездки", Ui.GREEN, () -> { if (needConnection()) go(this::liveScreen); }),
+                ui.tile("⏱", "Приборы", "Стрелочные приборы в реальном времени", Ui.CYAN, () -> { if (needConnection()) go(this::gaugesScreen); })));
+        Alarms.Settings al = Alarms.load(this);
+        c.addView(ui.pair(
+                ui.tile("🎞", "Записи поездок", "Графики записанных поездок, файл CSV", Ui.PURPLE, () -> go(this::tripsScreen)),
+                ui.tile("🚨", "Тревоги", al.on ? String.format(Locale.ROOT, "Вкл · перегрев от %.0f °C, зарядка ниже %.1f В", al.coolantMax, al.voltMin) : "Выключены", al.on ? Ui.RED : Ui.TEXT2, () -> go(this::alarmsScreen))));
+        c.addView(ui.pair(
+                ui.tile("🏁", "Разгон и расход", "Таймер 0–60 и 0–100 км/ч, расход топлива сейчас", Ui.CYAN, () -> { if (needConnection()) go(this::perfScreen); }),
+                ui.tile("📊", "Данные модели", "Всё, что знает база о вашей модели", Ui.CYAN, () -> { if (needConnection()) go(this::modelDataScreen); })));
+
+        c.addView(ui.label("Обслуживание и отчёты"));
+        c.addView(ui.pair(
+                ui.tile("🔧", "Сервис и ТО", serviceShort(), Ui.ORANGE, () -> go(this::serviceScreen)),
+                ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen))));
+        c.addView(ui.pair(
+                ui.tile("📤", "Отчёт", "Всё проверенное — одним текстом", Ui.GREEN, () -> go(this::reportScreen)),
+                ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen))));
 
         c.addView(ui.label("Справка"));
         c.addView(ui.pair(
                 ui.tile("🔎", "Что умеет для машины", "Марка, модель, год, двигатель — ещё до подключения", Ui.PURPLE, this::capabilityStart),
                 ui.tile("🔌", "Адаптер", "Что умеет ваш адаптер · Bluetooth, Wi‑Fi, USB", Ui.CYAN, () -> go(this::adapterScreen))));
-
-        c.addView(ui.label("Данные"));
-        c.addView(ui.pair(
-                ui.tile("📈", "Живые данные", "Стандартные датчики с графиками", Ui.GREEN, () -> { if (needConnection()) go(this::liveScreen); }),
-                ui.tile("📊", "Данные модели", "Всё, что знает база о вашей модели", Ui.CYAN, () -> { if (needConnection()) go(this::modelDataScreen); })));
-        c.addView(ui.pair(
-                ui.tile("⏱", "Приборы", "Стрелочные приборы в реальном времени", Ui.CYAN, () -> { if (needConnection()) go(this::gaugesScreen); }),
-                ui.tile("🔧", "Сервис", "Сброс ТО, аккумулятор, тесты датчиков, разгон", Ui.ORANGE, () -> go(this::serviceScreen))));
-
-        c.addView(ui.label("Ещё"));
-        c.addView(ui.pair(
-                ui.tile("📤", "Отчёт", "Всё проверенное — одним текстом", Ui.GREEN, () -> go(this::reportScreen)),
-                ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen))));
-        c.addView(ui.pair(
-                ui.tile("🧬", "Глубокий поиск пробега", "Для старых машин (K-line) и поиск по всем адресам", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); }),
-                ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen))));
 
         TextView ver = ui.text("Версия " + BuildConfig.VERSION_NAME + " · MK Media", 11.5f, Ui.TEXT2, false);
         ver.setGravity(Gravity.CENTER);
@@ -1770,6 +1779,29 @@ public class MainActivity extends Activity {
             return;
         }
         List<Integer> pids = chosenPids();
+        TextView[] alarmTv = new TextView[1];
+        LinearLayout alarmCard = alarmCard(alarmTv);
+        c.addView(alarmCard);
+        // 3.10: запись поездки в файл
+        TextView recBtn = ui.button(trip != null ? "⏹  Остановить запись" : "⏺  Записать поездку", Ui.RED, trip != null, null);
+        recBtn.setOnClickListener(v -> {
+            if (trip == null) {
+                try {
+                    trip = new TripLog.Recorder(TripLog.dir(getFilesDir()), demoMode ? "Демо-машина" : car() != null ? car().title() : "Машина", pids);
+                    AppLog.log("Запись поездки начата: " + trip.file.getName());
+                } catch (IOException e) {
+                    AppLog.logError("запись поездки", e);
+                    toast("Запись не началась: " + e.getMessage());
+                }
+            } else {
+                stopTrip();
+            }
+            // без refresh(): он запустил бы второй цикл опроса на том же экране
+            recBtn.setText(trip != null ? "⏹  Остановить запись" : "⏺  Записать поездку");
+        });
+        LinearLayout.LayoutParams rbp = Ui.match();
+        rbp.bottomMargin = ui.dp(8);
+        c.addView(recBtn, rbp);
         TextView anomaly = ui.text("", 13.5f, Ui.ORANGE, false);
         LinearLayout anomalyCard = ui.card();
         anomalyCard.addView(anomaly);
@@ -1814,6 +1846,7 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // 3.7: слежение — экран не гаснет
         worker.submit(() -> {
             AnomalyDetector detector = new AnomalyDetector();
+            AlarmWatch alarms = new AlarmWatch();
             Set<String> seen = new HashSet<>();
             boolean first = true;
             try {
@@ -1838,6 +1871,19 @@ public class MainActivity extends Activity {
                         });
                     }
                     first = false;
+                    TripLog.Recorder tr = trip;
+                    if (tr != null) {
+                        try {
+                            tr.row(vals);
+                        } catch (IOException e) {   // ошибка файла — не связь с адаптером
+                            AppLog.logError("запись поездки", e);
+                            toast("Запись остановлена: " + e.getMessage());
+                            ui(this::stopTrip);
+                        }
+                        String lbl = String.format(Locale.ROOT, "⏹  Остановить запись (%d:%02d · строк %d)", tr.seconds() / 60, tr.seconds() % 60, tr.rows);
+                        onScreen(s, () -> recBtn.setText(lbl));
+                    }
+                    alarms.tick(s, vals, alarmCard, alarmTv[0]);
                     List<String> warns = detector.update(vals, System.currentTimeMillis());
                     sessionAnomalies.addAll(warns);
                     boolean fresh = false;
@@ -1860,8 +1906,296 @@ public class MainActivity extends Activity {
                 toast("Связь с адаптером потеряна. Подключитесь заново.");
             } finally {
                 if (obd != null) obd.logTraffic = true;
+                ui(this::stopTrip);   // ушли с экрана или пропала связь — запись закрывается и сохраняется
             }
         });
+    }
+
+    // ============================== 3.10: запись поездки и тревоги ==============================
+
+    private volatile TripLog.Recorder trip;
+
+    private void stopTrip() {
+        TripLog.Recorder tr = trip;
+        if (tr == null) return;
+        trip = null;
+        tr.close();
+        AppLog.log("Запись поездки сохранена: " + tr.file.getName() + ", строк " + tr.rows);
+        toast("Запись сохранена (" + tr.rows + " строк) — «Записи поездок»");
+    }
+
+    private LinearLayout alarmCard(TextView[] out) {
+        LinearLayout card = ui.card();
+        card.setBackground(ui.rrStroke(0x33E53935, Ui.RED, 16));
+        TextView t = ui.text("", 14.5f, Ui.RED, true);
+        card.addView(t);
+        card.setVisibility(View.GONE);
+        out[0] = t;
+        LinearLayout.LayoutParams lp = Ui.match();
+        lp.bottomMargin = ui.dp(8);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    /** Тревоги на экране слежения: дочитывает то, чего нет среди показанных датчиков, не чаще раза в 5 с (лампу — раз в 30 с). */
+    private final class AlarmWatch {
+        final Alarms.Settings set = Alarms.load(MainActivity.this);
+        Boolean milBefore;
+        boolean milNow;
+        long lastExtra, lastMil;
+        double coolant = Double.NaN, volt = Double.NaN, rpm = Double.NaN;
+        final Set<String> active = new HashSet<>();
+
+        void tick(int s, Map<Integer, Double> vals, LinearLayout card, TextView tv) throws IOException {
+            if (!set.on || obd == null) return;
+            long now = System.currentTimeMillis();
+            boolean extra = now - lastExtra > 5000;
+            if (vals.containsKey(0x05)) coolant = vals.get(0x05);
+            else if (extra) coolant = readPid(0x05);
+            if (vals.containsKey(0x0C)) rpm = vals.get(0x0C);
+            else if (extra) rpm = readPid(0x0C);
+            if (vals.containsKey(0x42)) volt = vals.get(0x42);
+            else if (extra) volt = readVolt();
+            if (extra) lastExtra = now;
+            if (set.mil && now - lastMil > 30000) {
+                lastMil = now;
+                List<Integer> st = ObdParser.findData(obd.send("0101", 3000), 1, 0x01);
+                if (st != null && !st.isEmpty()) {
+                    milNow = (st.get(0) & 0x80) != 0;
+                    if (milBefore == null) milBefore = milNow;
+                }
+            }
+            List<String> msgs = Alarms.check(set, coolant, volt, rpm, milNow, milBefore != null && milBefore);
+            boolean fresh = false;
+            for (String m : msgs) if (!active.contains(m)) fresh = true;
+            active.clear();
+            active.addAll(msgs);
+            if (fresh) {
+                vibrate();
+                beep();
+                AppLog.log("Тревога: " + String.join(" | ", msgs));
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String m : msgs) sb.append("🚨 ").append(m).append("\n");
+            String txt = sb.toString().trim();
+            onScreen(s, () -> {
+                tv.setText(txt);
+                card.setVisibility(txt.isEmpty() ? View.GONE : View.VISIBLE);
+            });
+        }
+
+        private double readPid(int pid) throws IOException {
+            if (supportedPids != null && !supportedPids.contains(pid)) return Double.NaN;
+            Double v = Pids.get(pid).value(ObdParser.findData(obd.send(String.format(Locale.ROOT, "01%02X", pid), 2000), 1, pid));
+            return v == null ? Double.NaN : v;
+        }
+    }
+
+    private void beep() {
+        try {
+            android.media.ToneGenerator tg = new android.media.ToneGenerator(android.media.AudioManager.STREAM_ALARM, 90);
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 700);
+            new Handler(Looper.getMainLooper()).postDelayed(tg::release, 1000);
+        } catch (RuntimeException e) {
+            AppLog.log("Звук тревоги не сработал: " + e);
+        }
+    }
+
+    private void alarmsScreen() {
+        LinearLayout c = page("Тревоги", null, null);
+        Alarms.Settings a = Alarms.load(this);
+        TextView expl = ui.text("Пока открыты «Живые данные» или «Приборы», приложение следит за машиной и подаёт звук и вибрацию, если:", 13f, Ui.TEXT2, false);
+        expl.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+        c.addView(expl);
+        c.addView(ui.listRow(a.on ? "✓" : "○", a.on ? Ui.GREEN : Ui.TEXT2, "Тревоги " + (a.on ? "включены" : "выключены"), "Нажмите, чтобы " + (a.on ? "выключить" : "включить"), () -> {
+            a.on = !a.on;
+            Alarms.save(this, a);
+            refresh();
+        }));
+        c.addView(ui.listRow("🌡", Ui.RED, "Перегрев", String.format(Locale.ROOT, "Охлаждающая жидкость от %.0f °C", a.coolantMax), () ->
+                askNumber("Порог перегрева, °C (обычно 105–115)", Math.round(a.coolantMax), v -> {
+                    if (v < 90 || v > 130) { toast("Введите от 90 до 130"); return; }
+                    a.coolantMax = v;
+                    Alarms.save(this, a);
+                    refresh();
+                })));
+        c.addView(ui.listRow("🔋", Ui.ORANGE, "Слабая зарядка", String.format(Locale.ROOT, "Ниже %.1f В при работающем двигателе", a.voltMin), () ->
+                askNumber("Порог зарядки, десятые доли вольта (128 = 12,8 В)", Math.round(a.voltMin * 10), v -> {
+                    if (v < 115 || v > 136) { toast("Введите от 115 до 136"); return; }
+                    a.voltMin = v / 10.0;
+                    Alarms.save(this, a);
+                    refresh();
+                })));
+        c.addView(ui.listRow(a.mil ? "✓" : "○", a.mil ? Ui.GREEN : Ui.TEXT2, "Загорелась лампа Check Engine", "Проверка раз в 30 секунд · нажмите, чтобы " + (a.mil ? "выключить" : "включить"), () -> {
+            a.mil = !a.mil;
+            Alarms.save(this, a);
+            refresh();
+        }));
+        TextView n = ui.text("Когда приложение свёрнуто или экран слежения закрыт, тревоги не работают. Температура и напряжение дочитываются раз в 5 секунд, даже если их нет в списке датчиков.", 11.5f, Ui.TEXT2, false);
+        n.setPadding(ui.dp(4), ui.dp(10), 0, 0);
+        c.addView(n);
+    }
+
+    private void tripsScreen() {
+        LinearLayout c = page("Записи поездок", null, null);
+        List<java.io.File> files = TripLog.list(TripLog.dir(getFilesDir()));
+        TextView expl = ui.text("Запись включается кнопкой «⏺ Записать поездку» в «Живых данных»: пишутся датчики, которые там показаны. Хранятся последние " + TripLog.KEEP + " записей.", 13f, Ui.TEXT2, false);
+        expl.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+        c.addView(expl);
+        if (files.isEmpty()) {
+            c.addView(ui.text("Записей пока нет.", 14f, Ui.TEXT2, false));
+            return;
+        }
+        for (java.io.File f : files) {
+            String name = f.getName().replace(".csv", "");
+            String when = name.length() >= 16 ? name.substring(8, 10) + "." + name.substring(5, 7) + "." + name.substring(0, 4) + " " + name.substring(11, 13) + ":" + name.substring(14, 16) : name;
+            c.addView(ui.listRow("🎞", Ui.PURPLE, when, String.format(Locale.ROOT, "%.1f КБ", f.length() / 1024.0), () -> {
+                tripFile = f;
+                go(this::tripScreen);
+            }));
+        }
+    }
+
+    private java.io.File tripFile;
+
+    private void tripScreen() {
+        java.io.File f = tripFile;
+        LinearLayout c = page("Запись поездки", "Удалить", () -> new AlertDialog.Builder(this).setTitle("Удалить запись?")
+                .setMessage(f.getName())
+                .setPositiveButton("Удалить", (d, w) -> {
+                    if (!f.delete()) AppLog.log("Запись не удалилась: " + f);
+                    onBackPressed();
+                })
+                .setNegativeButton("Отмена", null).show());
+        TripLog.Trip t;
+        try {
+            t = TripLog.read(f);
+        } catch (IOException e) {
+            AppLog.logError("чтение записи", e);
+            c.addView(ui.text("Запись не прочиталась: " + e.getMessage(), 14f, Ui.RED, false));
+            return;
+        }
+        LinearLayout head = ui.card();
+        head.addView(ui.text(t.car, 15f, Ui.TEXT, true));
+        head.addView(ui.text(String.format(Locale.ROOT, "Длительность %d:%02d · замеров %d", (long) t.duration() / 60, (long) t.duration() % 60, t.rows.size()), 13f, Ui.TEXT2, false));
+        head.addView(ui.button("📤  Поделиться файлом CSV", Ui.PRIMARY, false, () -> shareFile(f, "text/csv", "Запись поездки")), ui.matchTop(10));
+        c.addView(head);
+        for (int k = 0; k < t.names.size(); k++) {
+            double[] st = t.stats(k);
+            LinearLayout card = ui.card();
+            card.addView(ui.text(t.names.get(k), 13f, Ui.TEXT2, false));
+            card.addView(ui.text(st == null ? "нет значений" : String.format(Locale.ROOT, "мин %.1f · средн %.1f · макс %.1f", st[0], st[1], st[2]), 15f, Ui.TEXT, true));
+            if (st != null) {
+                ChartView ch = new ChartView(this, t.column(k));
+                card.addView(ch, new LinearLayout.LayoutParams(-1, ui.dp(90)));
+            }
+            LinearLayout.LayoutParams lp = Ui.match();
+            lp.topMargin = ui.dp(8);
+            c.addView(card, lp);
+        }
+    }
+
+    /** График всей записи (все точки, без ограничения по числу). */
+    private static final class ChartView extends View {
+        private final double[] d;
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        ChartView(Context c, double[] d) {
+            super(c);
+            this.d = d;
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(c.getResources().getDisplayMetrics().density * 1.5f);
+            p.setColor(Ui.CYAN);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
+            for (double v : d) if (!Double.isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+            if (lo > hi || d.length < 2) return;
+            if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+            float w = getWidth(), h = getHeight();
+            android.graphics.Path path = new android.graphics.Path();
+            boolean pen = false;
+            for (int i = 0; i < d.length; i++) {
+                if (Double.isNaN(d[i])) { pen = false; continue; }
+                float x = w * i / (d.length - 1), y = (float) (h - 2 - (h - 4) * (d[i] - lo) / (hi - lo));
+                if (pen) path.lineTo(x, y); else path.moveTo(x, y);
+                pen = true;
+            }
+            c.drawPath(path, p);
+        }
+    }
+
+    /** Отправить файл другому приложению (Telegram, почта, диск). */
+    private void shareFile(java.io.File f, String mime, String subject) {
+        try {
+            Uri u = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType(mime);
+            i.putExtra(Intent.EXTRA_STREAM, u);
+            i.putExtra(Intent.EXTRA_SUBJECT, subject);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, subject));
+        } catch (RuntimeException e) {
+            AppLog.logError("отправка файла", e);
+            toast("Файл не отправился: " + e.getMessage());
+        }
+    }
+
+    // ============================== 3.10: отчёт для покупки (PDF) ==============================
+
+    private BuyerReport.Input buyerInput() {
+        BuyerReport.Input in = new BuyerReport.Input();
+        in.stored = dtcStored;
+        in.pending = dtcPending;
+        in.permanent = dtcPermanent;
+        in.mil = milOn;
+        in.readiness = readiness;
+        in.year = carYear();
+        in.modules = modules;
+        in.mileage = mileage;
+        in.hvVerdict = hv != null ? Checks.hvVerdict(hv) : null;
+        in.engine = engineFindings;
+        in.battery = batteryText;
+        in.batteryState = batteryState;
+        return in;
+    }
+
+    private void buyerPdf() {
+        if (dtcStored == null && modules == null && mileage == null && engineFindings == null && batteryText.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("Пока нечего класть в отчёт")
+                    .setMessage("Сначала проверьте машину — лучше всего «Полная проверка машины». Отчёт соберёт всё, что проверено в этом подключении.")
+                    .setPositiveButton(connected ? "Полная проверка" : "Подключить", (d, w) -> { if (connected) go(this::fullCheckScreen); else onConnectClicked(); })
+                    .setNegativeButton("Отмена", null).show();
+            return;
+        }
+        java.io.File pdf = writeBuyerPdf();
+        if (pdf != null) shareFile(pdf, "application/pdf", "Отчёт о проверке машины");
+    }
+
+    /** Собрать PDF в папку cache/reports; null — не получилось (причина в журнале). */
+    java.io.File writeBuyerPdf() {
+        try {
+            java.io.File dir = new java.io.File(getCacheDir(), "reports");
+            if (!dir.exists() && !dir.mkdirs()) throw new IOException("папка не создалась: " + dir);
+            Garage.Car car = car();
+            String title = demoMode ? "Демо-машина (" + DEMO_MAKE + " " + DEMO_MODEL + ")" : car != null ? car.title() : "Машина";
+            String date = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(new Date());
+            StringBuilder meta = new StringBuilder(date);
+            if (car != null && !demoMode && !car.subtitle().isEmpty()) meta.append(" · ").append(car.subtitle());
+            if (!lastVin.isEmpty() && (car == null || !car.subtitle().contains(lastVin))) meta.append(" · VIN ").append(lastVin);
+            if (EcuScanner.lastClusterKm > 0) meta.append(" · пробег на приборке ").append(ServicePlan.fmt(EcuScanner.lastClusterKm)).append(" км");
+            List<BuyerReport.Line> lines = BuyerReport.summary(buyerInput());
+            java.io.File f = new java.io.File(dir, "otchet_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ROOT).format(new Date()) + ".pdf");
+            BuyerReport.writePdf(f, title, meta.toString(), lines, buildReportText(), "OBD Сканер " + BuildConfig.VERSION_NAME);
+            AppLog.log("PDF-отчёт: " + f.getName() + ", " + f.length() + " байт");
+            return f;
+        } catch (Exception e) {
+            AppLog.logError("PDF-отчёт", e);
+            toast("PDF не собрался: " + e.getMessage() + " (подробности в журнале)");
+            return null;
+        }
     }
 
     // ============================== приборы ==============================
@@ -1887,6 +2221,9 @@ public class MainActivity extends Activity {
             c.addView(ui.text("Машина не сообщила датчиков для приборов.", 14f, Ui.TEXT2, false));
             return;
         }
+        TextView[] alarmTv = new TextView[1];
+        LinearLayout alarmCard = alarmCard(alarmTv);
+        c.addView(alarmCard);
         Map<Integer, GaugeView> gauges = new HashMap<>();
         LinearLayout row = null;
         for (int i = 0; i < pids.size(); i++) {
@@ -1912,15 +2249,21 @@ public class MainActivity extends Activity {
         liveRunning = true;
         worker.submit(() -> {
             boolean first = true;
+            AlarmWatch alarms = new AlarmWatch();
             try {
                 while (liveRunning && screen == s && obd != null) {
                     obd.logTraffic = first;
+                    Map<Integer, Double> vals = new HashMap<>();
                     for (int pid : pids) {
                         if (!liveRunning || screen != s) break;
                         Double v = Pids.get(pid).value(ObdParser.findData(obd.send(String.format(Locale.ROOT, "01%02X", pid), 2000), 1, pid));
-                        if (v != null) gauges.get(pid).setValue(v);
+                        if (v != null) {
+                            gauges.get(pid).setValue(v);
+                            vals.put(pid, v);
+                        }
                     }
                     first = false;
+                    alarms.tick(s, vals, alarmCard, alarmTv[0]);
                 }
             } catch (IOException e) {
                 AppLog.logError("приборы", e);
@@ -1935,7 +2278,7 @@ public class MainActivity extends Activity {
     // ============================== готовность ==============================
 
     private void readinessScreen() {
-        LinearLayout c = page("Готовность систем", "Обновить", () -> { readiness = null; refresh(); });
+        LinearLayout c = page("Готовность и техосмотр", "Обновить", () -> { readiness = null; refresh(); });
         final int s = screen;
         if (readiness == null) {
             c.addView(loadingCard("Читаю самопроверки двигателя…"));
@@ -1968,6 +2311,28 @@ public class MainActivity extends Activity {
             card.addView(ui.kv(name, na ? "—" : ok ? "✓ готов" : "✗ не готов", na ? Ui.TEXT2 : ok ? Ui.GREEN : Ui.ORANGE));
         }
         c.addView(card);
+        // 3.10: пройдёт ли техосмотр
+        Inspection.Result r = Inspection.check(readiness, milOn, dtcStored, dtcPermanent, carYear());
+        c.addView(ui.label("Техосмотр"));
+        LinearLayout ic = ui.card();
+        ic.addView(ui.text(r.title(), 17f, r.state == Inspection.PASS ? Ui.GREEN : r.state == Inspection.RISK ? Ui.ORANGE : Ui.RED, true));
+        for (String x : r.reasons) ic.addView(ui.text("• " + x, 13f, Ui.TEXT, false));
+        if (dtcStored == null) ic.addView(ui.text("Коды ещё не читались — откройте «Ошибки двигателя», чтобы итог был полным.", 12.5f, Ui.ORANGE, false));
+        c.addView(ic);
+        if (!r.howTo.isEmpty()) {
+            LinearLayout hc = ui.card();
+            hc.addView(ui.text("Как завершить самопроверки", 14f, Ui.TEXT, true));
+            for (String x : r.howTo) hc.addView(ui.text("• " + x, 12.5f, Ui.TEXT2, false));
+            c.addView(hc, ui.matchTop(12));
+        }
+        TextView rule = ui.text("Допуск — общее правило: до 2000 г. — 2 незавершённые самопроверки, с 2001 г. — 1. Станция техосмотра может проверять строже.", 11.5f, Ui.TEXT2, false);
+        rule.setPadding(ui.dp(4), ui.dp(10), 0, 0);
+        c.addView(rule);
+    }
+
+    private String inspectionShort() {
+        Inspection.Result r = Inspection.check(readiness, milOn, dtcStored, dtcPermanent, carYear());
+        return (readiness.supported - readiness.notReady) + "/" + readiness.supported + " готовы · " + r.title().substring(2);
     }
 
     // ============================== стоп-кадр ==============================
@@ -2124,7 +2489,13 @@ public class MainActivity extends Activity {
         hv = null;
         sectionValues.clear();
         engineFindings = null;
+        batteryText = "";
+        batteryState = BuyerReport.NONE;
     }
+
+    /** 3.10: итог проверки аккумулятора и стартера (для отчёта и PDF). */
+    private String batteryText = "";
+    private int batteryState = BuyerReport.NONE;
 
     private Garage.Car car() {
         return Garage.current(this);
@@ -2899,15 +3270,144 @@ public class MainActivity extends Activity {
     // ============================== сервис (3.2) ==============================
 
     private void serviceScreen() {
-        LinearLayout c = page("Сервис", null, null);
+        // 3.10: напоминания о сервисе по пробегу и дате + порядок сброса ТО; аккумулятор, тесты и разгон — в своих разделах главного экрана
+        LinearLayout c = page("Сервис и ТО", null, null);
         String make = carMake();
+        Garage.Car car = car();
+        if (car == null) {
+            c.addView(ui.text("Добавьте машину в гараж — напоминания ведутся для каждой машины отдельно.", 14f, Ui.TEXT2, false));
+            c.addView(ui.button("🚗  Гараж", Ui.PRIMARY, true, () -> go(this::garageScreen)), ui.matchTop(12));
+        } else {
+            ServicePlan.Plan plan = ServicePlan.load(this, car);
+            long known = knownKm();
+            LinearLayout kc = ui.card();
+            kc.addView(ui.text(car.title(), 13f, Ui.TEXT2, false));
+            kc.addView(ui.text(plan.nowKm >= 0 ? "Пробег: " + ServicePlan.fmt(plan.nowKm) + " км" : "Пробег не указан", 22f, Ui.TEXT, true));
+            if (known > 0 && known != plan.nowKm) {
+                TextView use = ui.chip("Прочитан из машины: " + ServicePlan.fmt(known) + " км — взять ›", Ui.CYAN);
+                use.setOnClickListener(v -> { plan.nowKm = known; ServicePlan.save(this, car, plan); refresh(); });
+                LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(-2, -2);
+                up.topMargin = ui.dp(8);
+                kc.addView(use, up);
+            }
+            kc.addView(ui.button("Указать пробег", Ui.PRIMARY, false, () -> askNumber("Текущий пробег, км", plan.nowKm, v -> {
+                plan.nowKm = v;
+                ServicePlan.save(this, car, plan);
+                refresh();
+            })), ui.matchTop(10));
+            c.addView(kc);
+            c.addView(ui.label("Что и когда менять"));
+            long now = System.currentTimeMillis();
+            for (ServicePlan.Item it : plan.items) {
+                int st = it.state(plan.nowKm, now);
+                c.addView(ui.listRow(st == 0 ? "!" : st == 1 ? "◔" : st == 2 ? "✓" : "○", st == 0 ? Ui.RED : st == 1 ? Ui.ORANGE : st == 2 ? Ui.GREEN : Ui.TEXT2,
+                        it.name, it.status(plan.nowKm, now) + " · каждые " + every(it), () -> editServiceItem(car, plan, it)));
+            }
+            TextView note = ui.text("Сроки по умолчанию — обычные. Сверьте их с сервисной книжкой своей машины и поправьте (нажмите на строку). "
+                    + "Напоминания видны здесь и на главном экране; уведомлений, когда приложение закрыто, нет.", 11.5f, Ui.TEXT2, false);
+            note.setPadding(ui.dp(4), ui.dp(8), 0, 0);
+            c.addView(note);
+        }
+        c.addView(ui.label("Сброс индикатора ТО"));
         c.addView(ui.listRow("🛢", Ui.ORANGE, "Сброс сервиса (масло / ТО)", make.isEmpty() ? "Выберите машину в гараже — покажу порядок для марки" : "Порядок для " + make,
                 () -> showText("Сброс сервиса" + (make.isEmpty() ? "" : " — " + make), ServiceGuide.serviceReset(make)
                         + "\n\nПочему не через разъём: команды электронного сброса у каждой марки свои и не публикуются. "
                         + "Записывать в приборку команды наугад нельзя — это может её испортить. Кнопками на приборке сброс безопасен.")));
-        c.addView(ui.listRow("🔋", Ui.GREEN, "Аккумулятор и генератор", "Напряжение покоя, при пуске и при работе", () -> { if (needConnection()) go(this::batteryScreen); }));
-        c.addView(ui.listRow("🧪", Ui.PURPLE, "Тесты датчиков", "Результаты самопроверок двигателя: пройдены или нет", () -> { if (needConnection()) go(this::mode06Screen); }));
-        c.addView(ui.listRow("🏁", Ui.CYAN, "Разгон и расход", "Таймер 0–60 и 0–100 км/ч, расход топлива сейчас", () -> { if (needConnection()) go(this::perfScreen); }));
+    }
+
+    private static String every(ServicePlan.Item it) {
+        List<String> p = new ArrayList<>();
+        if (it.everyKm > 0) p.add(ServicePlan.fmt(it.everyKm) + " км");
+        if (it.everyMonths > 0) p.add(it.everyMonths + " мес.");
+        return p.isEmpty() ? "срок не задан" : String.join(" / ", p);
+    }
+
+    /** Пробег, прочитанный в этом подключении (стандартный, из блоков или приборки), 0 — нет. */
+    private long knownKm() {
+        if (mileage != null && mileage.maxCurrent() > 0) return Math.round(mileage.maxCurrent());
+        return Math.max(0, EcuScanner.lastClusterKm);
+    }
+
+    private String serviceShort() {
+        Garage.Car car = car();
+        if (car == null) return "Напоминания о замене масла, фильтров, ремня";
+        ServicePlan.Plan p = ServicePlan.load(this, car);
+        ServicePlan.Item it = p.nearest(System.currentTimeMillis());
+        if (it == null) return "Напоминания: укажите, когда что меняли";
+        return (it.state(p.nowKm, System.currentTimeMillis()) == 0 ? "⚠ " : "") + it.name + ": " + it.status(p.nowKm, System.currentTimeMillis());
+    }
+
+    private interface LongSink {
+        void put(long v);
+    }
+
+    private void askNumber(String title, long current, LongSink sink) {
+        EditText et = new EditText(this);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER);
+        if (current >= 0) et.setText(String.valueOf(current));
+        new AlertDialog.Builder(this).setTitle(title).setView(et)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    try {
+                        sink.put(Long.parseLong(et.getText().toString().trim()));
+                    } catch (NumberFormatException e) {
+                        toast("Введите число");
+                    }
+                })
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void editServiceItem(Garage.Car car, ServicePlan.Plan plan, ServicePlan.Item it) {
+        LinearLayout box = ui.vbox();
+        box.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0);
+        EditText lastKm = new EditText(this);
+        lastKm.setInputType(InputType.TYPE_CLASS_NUMBER);
+        lastKm.setHint("Пробег при замене, км");
+        if (it.lastKm >= 0) lastKm.setText(String.valueOf(it.lastKm));
+        EditText lastDate = new EditText(this);
+        lastDate.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
+        lastDate.setHint("Дата замены, ДД.ММ.ГГГГ");
+        SimpleDateFormat df = new SimpleDateFormat("dd.MM.yyyy", Locale.ROOT);
+        if (it.lastTime > 0) lastDate.setText(df.format(new Date(it.lastTime)));
+        EditText km = new EditText(this);
+        km.setInputType(InputType.TYPE_CLASS_NUMBER);
+        km.setHint("Менять каждые, км (0 — не по пробегу)");
+        km.setText(String.valueOf(it.everyKm));
+        EditText mo = new EditText(this);
+        mo.setInputType(InputType.TYPE_CLASS_NUMBER);
+        mo.setHint("Менять каждые, месяцев (0 — не по времени)");
+        mo.setText(String.valueOf(it.everyMonths));
+        box.addView(ui.text("Когда меняли", 12.5f, Ui.TEXT2, false));
+        box.addView(lastKm);
+        box.addView(lastDate);
+        box.addView(ui.text("Как часто менять", 12.5f, Ui.TEXT2, false));
+        box.addView(km);
+        box.addView(mo);
+        new AlertDialog.Builder(this).setTitle(it.name).setView(box)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    try {
+                        String lk = lastKm.getText().toString().trim(), ld = lastDate.getText().toString().trim();
+                        it.lastKm = lk.isEmpty() ? -1 : Long.parseLong(lk);
+                        if (ld.isEmpty()) it.lastTime = 0;
+                        else {
+                            df.setLenient(false);
+                            it.lastTime = df.parse(ld).getTime();
+                        }
+                        it.everyKm = Integer.parseInt(km.getText().toString().trim().isEmpty() ? "0" : km.getText().toString().trim());
+                        it.everyMonths = Integer.parseInt(mo.getText().toString().trim().isEmpty() ? "0" : mo.getText().toString().trim());
+                        if (it.lastKm >= 0 && plan.nowKm < it.lastKm) plan.nowKm = it.lastKm;
+                        ServicePlan.save(this, car, plan);
+                        refresh();
+                    } catch (NumberFormatException | java.text.ParseException e) {
+                        toast("Не сохранилось: проверьте числа и дату (например 15.03.2026)");
+                    }
+                })
+                .setNeutralButton("Заменено сегодня", (d, w) -> {
+                    it.lastTime = System.currentTimeMillis();
+                    if (plan.nowKm >= 0) it.lastKm = plan.nowKm;
+                    ServicePlan.save(this, car, plan);
+                    refresh();
+                })
+                .setNegativeButton("Отмена", null).show();
     }
 
     private double readVolt() throws IOException {
@@ -2920,7 +3420,7 @@ public class MainActivity extends Activity {
     }
 
     private void batteryScreen() {
-        LinearLayout c = page("Аккумулятор", null, null);
+        LinearLayout c = page("Аккумулятор и стартер", null, null);
         final int s = screen;
         LinearLayout now = ui.card();
         now.addView(ui.text("Сейчас на разъёме", 13f, Ui.TEXT2, false));
@@ -2935,7 +3435,8 @@ public class MainActivity extends Activity {
         c.addView(res, ui.matchTop(12));
         final boolean[] crank = {false};
         c.addView(ui.button("▶  Проверить пуск", Ui.GREEN, true, () -> crank[0] = true), ui.matchTop(12));
-        TextView norms = ui.text("Нормы: двигатель заглушен — 12,4–12,8 В; при пуске — не ниже 9,6–10 В; двигатель работает — 13,6–14,8 В (генератор заряжает).", 12f, Ui.TEXT2, false);
+        TextView norms = ui.text("Нормы: двигатель заглушен — 12,4–12,8 В; при пуске — не ниже 9,6–10 В; прокрутка тёплого двигателя — до 2 с; двигатель работает — 13,6–14,8 В (генератор заряжает). "
+                + "Время прокрутки — по напряжению: от просадки до начала зарядки, точность зависит от скорости адаптера.", 12f, Ui.TEXT2, false);
         norms.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(norms);
         liveRunning = true;
@@ -2952,19 +3453,35 @@ public class MainActivity extends Activity {
                         crank[0] = false;
                         double rest = v, min = v;
                         long end = System.currentTimeMillis() + 10000;
+                        long dipAt = 0, upAt = 0;   // 3.10: начало прокрутки (просадка) и пуск (пошла зарядка)
                         onScreen(s, () -> rt.setText("Заводите двигатель… (10 секунд)"));
                         while (System.currentTimeMillis() < end && liveRunning && screen == s) {
                             double x = readVolt();
-                            if (!Double.isNaN(x) && x < min) min = x;
+                            long tNow = System.currentTimeMillis();
+                            if (Double.isNaN(x)) continue;
+                            if (x < min) min = x;
+                            if (dipAt == 0 && x < rest - 1.0) dipAt = tNow;
+                            if (dipAt > 0 && upAt == 0 && x >= Math.max(13.0, rest + 0.3)) upAt = tNow;
                         }
                         Thread.sleep(3000);
                         double run = readVolt();
                         final double mn = min, rs = rest, rn = run;
+                        final double crankS = dipAt > 0 && upAt > 0 ? (upAt - dipAt) / 1000.0 : Double.NaN;
                         String verdictCrank = mn >= 10.0 ? "аккумулятор держит пуск ✓" : mn >= 9.6 ? "на грани — аккумулятор слабеет" : "⚠ сильная просадка — аккумулятор слабый (или плохой контакт)";
+                        String verdictTime = Double.isNaN(crankS) ? (dipAt == 0 ? "прокрутки не видно — двигатель не заводили?" : "пуск не замечен")
+                                : crankS <= 2.0 ? "завёлся быстро ✓" : crankS <= 4.0 ? "заводится долго — проверьте свечи/топливо/датчики" : "⚠ очень долгий пуск — нужна диагностика пуска";
                         String verdictRun = rn >= 13.6 && rn <= 14.8 ? "генератор заряжает ✓" : rn > 14.8 ? "⚠ перезаряд" : rn > 12.9 ? "⚠ заряд слабый — проверьте генератор и ремень" : "двигатель не завёлся?";
+                        int st = mn < 9.6 || rn > 14.8 || (rn > 12.9 && rn < 13.6) || (!Double.isNaN(crankS) && crankS > 4.0) ? BuyerReport.BAD
+                                : mn < 10.0 || (!Double.isNaN(crankS) && crankS > 2.0) ? BuyerReport.WARN
+                                : rn >= 13.6 ? BuyerReport.OK : BuyerReport.NONE;
+                        String sum = String.format(Locale.ROOT, "покой %.1f В · пуск мин. %.1f В%s · зарядка %.1f В", rs, mn,
+                                Double.isNaN(crankS) ? "" : String.format(Locale.ROOT, " · прокрутка %.1f с", crankS), rn);
+                        ui(() -> { batteryText = sum; batteryState = st; });
                         onScreen(s, () -> rt.setText(String.format(Locale.ROOT,
-                                "До пуска: %.2f В\nМинимум при пуске: %.2f В — %s\nПосле пуска: %.2f В — %s", rs, mn, verdictCrank, rn, verdictRun)));
-                        AppLog.log(String.format(Locale.ROOT, "Проверка АКБ: покой %.2f, пуск мин %.2f, работа %.2f", rs, mn, rn));
+                                "До пуска: %.2f В\nМинимум при пуске: %.2f В — %s\nВремя прокрутки: %s — %s\nПосле пуска: %.2f В — %s", rs, mn, verdictCrank,
+                                Double.isNaN(crankS) ? "—" : String.format(Locale.ROOT, "%.1f с", crankS), verdictTime, rn, verdictRun)));
+                        AppLog.log(String.format(Locale.ROOT, "Проверка АКБ: покой %.2f, пуск мин %.2f, прокрутка %s, работа %.2f", rs, mn,
+                                Double.isNaN(crankS) ? "—" : String.format(Locale.ROOT, "%.1f с", crankS), rn));
                     }
                     Thread.sleep(400);
                 }
@@ -3169,6 +3686,7 @@ public class MainActivity extends Activity {
         if (condition != null) sb.append("\n").append(Checks.conditionReport(condition));
         if (hv != null) sb.append("\n").append(Checks.hvReport(hv));
         if (engineFindings != null) sb.append("\n").append(EngineTest.report(engineFindings));
+        if (!batteryText.isEmpty()) sb.append("\nАККУМУЛЯТОР И СТАРТЕР: ").append(BuyerReport.mark(batteryState)).append(" ").append(batteryText).append("\n");
         if (obd != null && obd.info != null && !demoMode) sb.append("\nАдаптер: ").append(obd.info.name()).append(" (").append(obd.transport).append(")\n");
         return sb.toString();
     }
@@ -3199,6 +3717,7 @@ public class MainActivity extends Activity {
             });
         }), p2);
         c.addView(btns);
+        c.addView(ui.button("📄  Отчёт для покупки (PDF)", Ui.GREEN, false, this::buyerPdf), ui.matchTop(10));
         LinearLayout card = ui.card();
         card.addView(mono(report));
         c.addView(card, ui.matchTop(12));

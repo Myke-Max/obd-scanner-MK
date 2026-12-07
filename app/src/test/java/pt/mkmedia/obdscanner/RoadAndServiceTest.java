@@ -1,0 +1,132 @@
+package pt.mkmedia.obdscanner;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.Test;
+
+/** 3.10: техосмотр, тревоги, записи поездок, напоминания о сервисе, итог отчёта для покупки. */
+public class RoadAndServiceTest {
+
+    private static ObdParser.Readiness rd(int b, int c, int d) {
+        return ObdParser.readiness(Arrays.asList(0x00, b, c, d));
+    }
+
+    @Test
+    public void inspectionVerdicts() {
+        // бензин: все проверки есть и завершены
+        ObdParser.Readiness ok = rd(0x07, 0x65, 0x00);
+        Inspection.Result r = Inspection.check(ok, false, new ArrayList<>(), new ArrayList<>(), 2015);
+        assertEquals(Inspection.PASS, r.state);
+        // лампа горит — не пройдёт
+        assertEquals(Inspection.FAIL, Inspection.check(ok, true, Arrays.asList("P0171"), new ArrayList<>(), 2015).state);
+        // постоянный код — не пройдёт
+        assertEquals(Inspection.FAIL, Inspection.check(ok, false, new ArrayList<>(), Arrays.asList("P0420"), 2015).state);
+        // две незавершённые (катализатор и EVAP): для 2015 г. — риск, для 1999 г. — в допуске
+        ObdParser.Readiness two = rd(0x07, 0x65, 0x05);
+        Inspection.Result r2 = Inspection.check(two, false, new ArrayList<>(), new ArrayList<>(), 2015);
+        assertEquals(Inspection.RISK, r2.state);
+        assertTrue(r2.howTo.toString(), r2.howTo.toString().contains("Катализатор"));
+        assertEquals(Inspection.PASS, Inspection.check(two, false, new ArrayList<>(), new ArrayList<>(), 1999).state);
+        // готовность не прочитана
+        assertEquals(Inspection.RISK, Inspection.check(null, false, null, null, 2015).state);
+    }
+
+    @Test
+    public void alarms() {
+        Alarms.Settings s = new Alarms.Settings();
+        assertTrue(Alarms.check(s, 95, 14.1, 800, false, false).isEmpty());
+        assertTrue(Alarms.check(s, 112, 14.1, 800, false, false).get(0).startsWith("Перегрев"));
+        assertTrue(Alarms.check(s, 90, 12.3, 800, false, false).get(0).startsWith("Слабая зарядка"));
+        assertTrue("заглушен — напряжение не тревога", Alarms.check(s, 90, 12.3, 0, false, false).isEmpty());
+        assertEquals(1, Alarms.check(s, 90, 14, 800, true, false).size());
+        assertTrue("лампа горела с начала — не тревога", Alarms.check(s, 90, 14, 800, true, true).isEmpty());
+        s.on = false;
+        assertTrue(Alarms.check(s, 130, 11, 800, true, false).isEmpty());
+    }
+
+    @Test
+    public void tripWriteRead() throws Exception {
+        File dir = Files.createTempDirectory("trips").toFile();
+        List<Integer> pids = Arrays.asList(0x0C, 0x05);
+        File f;
+        try (TripLog.Recorder r = new TripLog.Recorder(dir, "Toyota Corolla", pids)) {
+            f = r.file;
+            for (int i = 0; i < 5; i++) {
+                Map<Integer, Double> v = new HashMap<>();
+                v.put(0x0C, 800.0 + i * 100);
+                if (i != 2) v.put(0x05, 80.0 + i);
+                r.row(v);
+            }
+        }
+        TripLog.Trip t = TripLog.read(f);
+        assertEquals("Toyota Corolla", t.car);
+        assertEquals(2, t.names.size());
+        assertEquals(5, t.rows.size());
+        double[] st = t.stats(0);
+        assertEquals(800, st[0], 0.01);
+        assertEquals(1200, st[2], 0.01);
+        assertTrue(Double.isNaN(t.column(1)[2]));
+        assertEquals(4, (int) Math.round(t.stats(1)[2] - 80));
+        assertEquals(1, TripLog.list(dir).size());
+    }
+
+    @Test
+    public void serviceItems() {
+        long now = System.currentTimeMillis();
+        ServicePlan.Item oil = new ServicePlan.Item("oil", "Масло", 15000, 12);
+        assertEquals(-1, oil.state(100000, now));
+        oil.lastKm = 90000;
+        oil.lastTime = now - 30 * ServicePlan.DAY;
+        assertEquals(2, oil.state(100000, now));
+        assertTrue(oil.status(100000, now), oil.status(100000, now).contains("через 5 000 км"));
+        assertEquals(1, oil.state(104500, now));
+        assertEquals(0, oil.state(106000, now));
+        assertTrue(oil.status(106000, now).contains("просрочено на 1 000 км"));
+        oil.lastTime = now - 400 * ServicePlan.DAY;   // по времени просрочено
+        assertEquals(0, oil.state(95000, now));
+        assertTrue(ServicePlan.defaults("Дизель").stream().noneMatch(i -> i.key.equals("plugs")));
+        assertTrue(ServicePlan.defaults("Электро").stream().noneMatch(i -> i.key.equals("oil")));
+        ServicePlan.Plan p = new ServicePlan.Plan();
+        p.nowKm = 100000;
+        p.items.addAll(ServicePlan.defaults("Бензин"));
+        assertNull(p.nearest(now));
+        p.items.get(1).lastKm = 75000;   // воздушный фильтр: осталось 5000 км
+        p.items.get(0).lastKm = 86000;   // масло: осталось 1000 км
+        assertEquals("oil", p.nearest(now).key);
+    }
+
+    @Test
+    public void buyerSummary() {
+        BuyerReport.Input in = new BuyerReport.Input();
+        List<BuyerReport.Line> l = BuyerReport.summary(in);
+        for (BuyerReport.Line x : l) assertEquals(x.title, BuyerReport.NONE, x.state);
+        assertTrue(BuyerReport.verdict(l).startsWith("✓"));
+        in.stored = Arrays.asList("P0171");
+        in.pending = new ArrayList<>();
+        in.permanent = new ArrayList<>();
+        in.readiness = rd(0x07, 0x65, 0x00);
+        in.year = 2015;
+        in.battery = "покой 12.6 В";
+        in.batteryState = BuyerReport.OK;
+        l = BuyerReport.summary(in);
+        assertEquals(BuyerReport.WARN, l.get(0).state);
+        assertTrue(l.get(0).text.contains("P0171"));
+        assertTrue(BuyerReport.verdict(l).startsWith("⚠"));
+        in.mil = true;
+        l = BuyerReport.summary(in);
+        assertEquals(BuyerReport.BAD, l.get(0).state);
+        assertTrue(BuyerReport.verdict(l).startsWith("✗"));
+        assertNotNull(BuyerReport.text(l));
+    }
+}
