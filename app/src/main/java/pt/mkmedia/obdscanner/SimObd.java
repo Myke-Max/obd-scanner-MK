@@ -175,6 +175,7 @@ final class SimObd extends ObdConnection {
         String sy = synthetic(c);
         if (sy != null) return sy;
         if (headers && c.equals("0100")) return "7E806" + "4100" + pidData(0x00, false);   // «Блоки и пробег»: кто ответил
+        if (c.length() == 4 && c.startsWith("01") && !header.equals("7DF") && !header.equals("7E0")) return "NO DATA";  // по стандарту отвечает двигатель
         if (c.length() == 4 && c.startsWith("01")) {
             int pid = Integer.parseInt(c.substring(2), 16);
             String d = pidData(pid, false);

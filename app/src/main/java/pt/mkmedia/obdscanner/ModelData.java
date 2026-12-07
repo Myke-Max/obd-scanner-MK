@@ -211,6 +211,8 @@ final class ModelData {
                             s.map.put(k, mp.optString(k));
                         }
                     }
+                    // в базе встречаются ошибочные смещения (сотни миллионов бит); ответ блока не длиннее 4095 байт
+                    if (s.len <= 0 || s.len > 63 || s.bix < 0 || s.bix + s.len > 4095 * 8) continue;
                     s.cmd = cmd;
                     cmd.sigs.add(s);
                 }

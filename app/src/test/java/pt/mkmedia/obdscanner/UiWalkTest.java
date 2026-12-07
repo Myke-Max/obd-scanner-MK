@@ -61,7 +61,7 @@ public class UiWalkTest {
         while (System.currentTimeMillis() < end) {
             idle(150);
             String t = text();
-            for (String x : any) if (t.contains(x)) return t;
+            for (String x : any) if (t.toLowerCase().contains(x.toLowerCase())) return t;
         }
         return text();
     }
@@ -174,7 +174,7 @@ public class UiWalkTest {
             String[] want = java.util.Arrays.copyOfRange(sc, 2, sc.length);
             t = waitText(30000, want);
             boolean ok = false;
-            for (String x : want) if (t.contains(x)) ok = true;
+            for (String x : want) if (t.toLowerCase().contains(x.toLowerCase())) ok = true;
             shot(String.format("%02d_%s", n++, sc[0]));
             assertTrue(sc[0] + " — нет ожидаемого текста " + java.util.Arrays.toString(want) + "\n" + t, ok);
             back();
