@@ -213,21 +213,34 @@ public class UiWalkTest {
             assertTrue(sc[0] + " — нет ожидаемого текста " + java.util.Arrays.toString(want) + "\n" + t, ok);
             back();
         }
-        // 3.6: описание кода марки из открытой базы и окно кода с кнопкой «Перевести»
+        // 3.6: описание кода марки; 3.8: экран подробностей кода (OBDex)
         go("dtcScreen");
         t = waitText(30000, "Найдено ошибок");
         assertTrue(t, t.contains("Air/Fuel Sensor Circuit Range Performance Bank 1 Sensor 1"));
-        View code = find(a.findViewById(android.R.id.content), "P1130");
-        assertTrue("нет карточки P1130", code != null);
+        View code = find(a.findViewById(android.R.id.content), "P0171");
+        assertTrue("нет карточки P0171", code != null);
         ((View) code.getParent().getParent()).performClick();
         idle(300);
-        android.app.AlertDialog dlg = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue("окно кода не открылось", dlg != null && dlg.isShowing());
-        String msg = String.valueOf(shadowOf(dlg).getMessage());
-        assertTrue(msg, msg.contains("Air/Fuel Sensor") && msg.contains("Wal33D") && msg.contains("Toyota"));
-        assertTrue(dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString().equals("Перевести"));
-        shotView(String.format("%02d_dtc_dialog", n++), dlg.getWindow().getDecorView());
-        dlg.dismiss();
+        t = waitText(30000, "Частые причины");
+        shot(String.format("%02d_code_screen", n++));
+        String tl = t.toLowerCase();
+        assertTrue(t, tl.contains("частые причины") && t.contains("System Too Lean Bank 1") && tl.contains("признаки") && t.contains("OBDex"));
+        back();
+        back();
+        // 3.8: что умеет для машины — без подключения
+        Garage.Car info = Garage.newCar();
+        info.make = "Toyota";
+        info.model = "Corolla";
+        info.year = 2019;
+        info.fuel = "Гибрид";
+        info.engineL = 1.8;
+        java.lang.reflect.Field ec = MainActivity.class.getDeclaredField("editCar");
+        ec.setAccessible(true);
+        ec.set(a, info);
+        go("capabilityScreen");
+        t = waitText(60000, "Чего приложение не делает");
+        shot(String.format("%02d_capability", n++));
+        assertTrue(t, t.contains("Модель в базе") && t.toLowerCase().contains("пробег в блоках") && t.contains("1.8 л"));
         back();
         // 3.7: тест двигателя по живым данным (шаги укорочены)
         MainActivity.engineStepMs = 2500;

@@ -18,6 +18,8 @@ final class Garage {
         /** 3.5: модель в базе OBDb (имя файла), "-" — «моей модели нет», "" — подобрать автоматически. */
         String obdb = "";
         int year;
+        /** 3.8: объём двигателя, л (0 — не указан) — для нормы расхода воздуха в тесте двигателя. */
+        double engineL;
 
         String title() {
             String t = (make + " " + model).trim();
@@ -28,6 +30,7 @@ final class Garage {
             StringBuilder sb = new StringBuilder();
             if (year > 0) sb.append(year);
             if (!fuel.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(fuel);
+            if (engineL > 0) sb.append(sb.length() > 0 ? " · " : "").append(String.format(java.util.Locale.ROOT, "%.1f л", engineL));
             if (!vin.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(vin);
             return sb.toString();
         }
@@ -41,6 +44,7 @@ final class Garage {
             o.put("vin", vin);
             o.put("year", year);
             o.put("obdb", obdb);
+            o.put("engineL", engineL);
             return o;
         }
 
@@ -53,6 +57,7 @@ final class Garage {
             c.vin = o.optString("vin", "");
             c.year = o.optInt("year", 0);
             c.obdb = o.optString("obdb", "");
+            c.engineL = o.optDouble("engineL", 0);
             return c;
         }
     }

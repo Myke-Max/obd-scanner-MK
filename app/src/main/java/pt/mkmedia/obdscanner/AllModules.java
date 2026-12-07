@@ -134,6 +134,9 @@ final class AllModules {
             obd.logTraffic = prevLog;
             restore(obd);
         }
+        List<String> codes = new ArrayList<>();
+        for (Module m : found) for (Fault f : m.faults) codes.add(f.code);
+        DtcInfo.load(codes);   // 3.8: подробности кодов — заранее
         return found;
     }
 

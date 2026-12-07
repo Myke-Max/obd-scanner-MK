@@ -166,6 +166,27 @@ public class EngineTestTest {
     }
 
     @Test
+    public void airFlowNorm() {
+        EngineTest.Data d = data(0, 1, 0, 1, 14.1, 13.9);
+        for (int k = 0; k < 10; k++) d.add(EngineTest.IDLE, 0x10, 0.8);   // 0,8 г/с на 2,0 л — мало
+        assertEquals(1, find(EngineTest.analyze(d, 2.0), "Расход воздуха на холостом мал").level);
+        assertEquals(0, find(EngineTest.analyze(d, 1.0), "Расход воздуха на холостом в норме").level);
+        for (EngineTest.Finding x : EngineTest.analyze(d, 0)) assertTrue(!x.title.startsWith("Расход воздуха"));   // объём не указан
+    }
+
+    @Test
+    public void compareWithPrevious() {
+        java.util.Map<String, Double> prev = EngineTest.summary(data(1, 2, 0, 1, 14.1, 13.9));
+        java.util.Map<String, Double> same = EngineTest.summary(data(1, 3, 0, 1, 14.0, 13.9));
+        assertEquals(0, EngineTest.compare(prev, same, "01.12.2026").level);
+        java.util.Map<String, Double> drift = EngineTest.summary(data(4, 8, 1, 2, 13.4, 13.0));
+        EngineTest.Finding f = EngineTest.compare(prev, drift, "01.12.2026");
+        assertEquals(1, f.level);
+        assertTrue(f.detail, f.detail.contains("смесь на холостом: +3.0 % → +12.0 %"));
+        assertTrue(EngineTest.compare(null, drift, "") == null);
+    }
+
+    @Test
     public void demoCarShowsVacuumLeak() throws Exception {
         LiveRelay.disabled = true;
         SimObd.delayMs = 0;

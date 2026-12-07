@@ -92,6 +92,9 @@ public class MainActivity extends Activity {
     private List<EngineTest.Finding> engineFindings;
     private volatile boolean engineSkip, engineStop;
     private UsbSerialDriver pendingUsb;
+    /** 3.8: код на экране подробностей; машина в «Что умеет для машины» (не сохраняется в гараж). */
+    private String codeShown = "";
+    private boolean infoMode;
     private BroadcastReceiver usbReceiver;
     private static final String USB_PERMISSION = "pt.mkmedia.obdscanner.USB_PERMISSION";
     private String lastScanText = "";
@@ -347,6 +350,11 @@ public class MainActivity extends Activity {
                 ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
         c.addView(ui.pair(
                 ui.tile("🔬", "Тест двигателя", engineFindings == null ? "Скрытые неисправности, когда ошибок нет" : engineSummary(), Ui.GREEN, () -> { if (needConnection()) go(this::engineTestScreen); }),
+                ui.tile("🧪", "Тесты датчиков", "Самопроверки блока: лямбда, катализатор, пропуски", Ui.YELLOW, () -> { if (needConnection()) go(this::mode06Screen); })));
+
+        c.addView(ui.label("Справка"));
+        c.addView(ui.pair(
+                ui.tile("🔎", "Что умеет для машины", "Марка, модель, год, двигатель — ещё до подключения", Ui.PURPLE, this::capabilityStart),
                 ui.tile("🔌", "Адаптер", "Что умеет ваш адаптер · Bluetooth, Wi‑Fi, USB", Ui.CYAN, () -> go(this::adapterScreen))));
 
         c.addView(ui.label("Данные"));
@@ -813,7 +821,7 @@ public class MainActivity extends Activity {
                             refresh();
                             return;
                         }
-                        editCar = Garage.newCar();
+                        editCar = Garage.newCar(); infoMode = false;
                         editCar.vin = vin;
                         editCar.make = VehicleCatalog.makeFromVin(vin);
                         editCar.year = VehicleCatalog.yearFromVin(vin);
@@ -822,14 +830,14 @@ public class MainActivity extends Activity {
                     } else {
                         new AlertDialog.Builder(this).setTitle("VIN не получен")
                                 .setMessage("Эта машина не отдаёт VIN по OBD (так бывает на машинах до ~2008 года). Выберите марку и модель вручную.")
-                                .setPositiveButton("Выбрать вручную", (d, w) -> { editCar = Garage.newCar(); go(this::makeScreen); })
+                                .setPositiveButton("Выбрать вручную", (d, w) -> { editCar = Garage.newCar(); infoMode = false; go(this::makeScreen); })
                                 .setNegativeButton("Отмена", null).show();
                     }
                 });
             });
         }));
         c.addView(ui.listRow("✍️", Ui.PRIMARY, "Выбрать вручную", "Марка → модель → год → топливо", () -> {
-            editCar = Garage.newCar();
+            editCar = Garage.newCar(); infoMode = false;
             go(this::makeScreen);
         }));
         TextView hint = ui.text("Долгое нажатие на машину — изменить или удалить.", 12f, Ui.TEXT2, false);
@@ -931,16 +939,78 @@ public class MainActivity extends Activity {
         for (String[] f : fuels) {
             c.addView(ui.listRow(f[0], Ui.ORANGE, f[1], null, () -> {
                 editCar.fuel = f[1];
-                Garage.save(this, editCar);
-                Garage.setCurrent(this, editCar.id);
-                toast("Сохранено: " + editCar.title());
-                // вернуться на главный экран
-                while (stack.size() > 1) stack.pop();
-                screen++;
-                refresh();
-                showSupport(editCar);
+                if (!f[1].equals("Электро")) {
+                    go(this::engineScreen);   // 3.8: объём двигателя
+                    return;
+                }
+                if (infoMode) {
+                    go(this::capabilityScreen);
+                    return;
+                }
+                finishCar();
             }));
         }
+    }
+
+    /** 3.8: объём двигателя — для нормы расхода воздуха в тесте двигателя. */
+    private void engineScreen() {
+        LinearLayout c = page("Объём двигателя", null, null);
+        TextView h = ui.text("Нужен для проверки расхода воздуха в тесте двигателя. Указан в техпаспорте (см³) или на крышке двигателя.", 13f, Ui.TEXT2, false);
+        h.setPadding(ui.dp(4), 0, 0, ui.dp(8));
+        c.addView(h);
+        double[] vols = {1.0, 1.2, 1.3, 1.4, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.5, 3.0, 3.5, 4.0};
+        LinearLayout grid = null;
+        for (int i = 0; i < vols.length; i++) {
+            if (i % 4 == 0) {
+                grid = ui.hbox();
+                c.addView(grid, ui.matchTop(8));
+            }
+            final double v = vols[i];
+            TextView b = ui.button(String.format(Locale.ROOT, "%.1f л", v), Ui.PRIMARY, false, () -> {
+                editCar.engineL = v;
+                afterEngine();
+            });
+            LinearLayout.LayoutParams lp = Ui.weight(1);
+            lp.leftMargin = ui.dp(4);
+            lp.rightMargin = ui.dp(4);
+            grid.addView(b, lp);
+        }
+        for (int k = vols.length % 4; k != 0 && k < 4; k++) grid.addView(new View(this), Ui.weight(1));
+        c.addView(ui.listRow("✍️", Ui.PRIMARY, "Другой объём", "Ввести в литрах или см³", () -> {
+            EditText et = new EditText(this);
+            et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            new AlertDialog.Builder(this).setTitle("Объём двигателя").setView(et).setPositiveButton("Дальше", (d, w) -> {
+                try {
+                    double v = Double.parseDouble(et.getText().toString().replace(',', '.'));
+                    if (v > 50) v = v / 1000.0;   // ввели в см³
+                    if (v < 0.5 || v > 9) throw new NumberFormatException();
+                    editCar.engineL = Math.round(v * 10) / 10.0;
+                    afterEngine();
+                } catch (NumberFormatException e) {
+                    toast("Например 1.6 или 1598");
+                }
+            }).setNegativeButton("Отмена", null).show();
+        }), ui.matchTop(12));
+        c.addView(ui.listRow("⏭", Ui.TEXT2, "Не знаю — пропустить", "Тест двигателя пройдёт без проверки расхода воздуха", () -> {
+            editCar.engineL = 0;
+            afterEngine();
+        }));
+    }
+
+    private void afterEngine() {
+        if (infoMode) go(this::capabilityScreen);
+        else finishCar();
+    }
+
+    private void finishCar() {
+        Garage.save(this, editCar);
+        Garage.setCurrent(this, editCar.id);
+        toast("Сохранено: " + editCar.title());
+        // вернуться на главный экран
+        while (stack.size() > 1) stack.pop();
+        screen++;
+        refresh();
+        showSupport(editCar);
     }
 
     // ============================== ошибки ==============================
@@ -1013,7 +1083,6 @@ public class MainActivity extends Activity {
             int sev = DtcDatabase.severity(code);
             int sc = sev == 2 ? Ui.RED : sev == 1 ? Ui.ORANGE : Ui.YELLOW;
             String desc = DtcDatabase.describe(code, make);
-            String en = DtcDatabase.hasRussian(code) ? null : DtcDatabase.english(code, make);
             LinearLayout card = ui.card();
             card.setBackground(ui.ripple(ui.rrStroke(Ui.SURFACE, Ui.alpha(sc, 0x66), 16)));
             LinearLayout head = ui.hbox();
@@ -1023,17 +1092,7 @@ public class MainActivity extends Activity {
             TextView d = ui.text(desc, 14f, Ui.TEXT, false);
             d.setPadding(0, ui.dp(6), 0, 0);
             card.addView(d);
-            card.setOnClickListener(v -> {
-                AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(code).setMessage((en != null
-                                ? en + "\n\nОписание — по-английски, из открытой базы кодов (" + DtcDatabase.EN_SOURCE + ")"
-                                + (DtcDatabase.standard(code) ? "." : " для марки " + make + ".")
-                                : desc)
-                                + "\n\nТочная причина зависит от машины. Поиск покажет, что пишут владельцы этой марки.")
-                        .setPositiveButton("Искать в интернете", (dl, w) -> openUrl("https://www.google.com/search?q=", code + " " + make))
-                        .setNegativeButton("Закрыть", null);
-                if (en != null) b.setNeutralButton("Перевести", (dl, w) -> openUrl("https://translate.google.com/?sl=en&tl=ru&op=translate&text=", en));
-                b.show();
-            });
+            card.setOnClickListener(v -> openCode(code));   // 3.8: экран подробностей кода
             c.addView(card, ui.matchTop(0));
             View gap = new View(this);
             c.addView(gap, new LinearLayout.LayoutParams(1, ui.dp(8)));
@@ -1104,6 +1163,9 @@ public class MainActivity extends Activity {
             for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code, carMake())).append("\n");
             sb.append("\n");
         }
+        List<String> allCodes = new ArrayList<>();
+        for (List<String> l : found) allCodes.addAll(l);
+        DtcInfo.load(allCodes);   // 3.8: подробности кодов — заранее, не в главном потоке
         StringBuilder extra = new StringBuilder();
         if (EcuScanner.maybeVag(vin)) {
             String vag = EcuScanner.readVagFaults(obd);
@@ -1146,6 +1208,215 @@ public class MainActivity extends Activity {
                 }))
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+
+    // ============================== 3.8: что умеет для машины (без подключения) ==============================
+
+    private void capabilityStart() {
+        editCar = Garage.newCar();
+        infoMode = true;
+        go(this::makeScreen);
+    }
+
+    private void capabilityScreen() {
+        Garage.Car car = editCar;
+        String title = (car.title() + (car.year > 0 ? " " + car.year : "")).trim();
+        LinearLayout c = page("Что умеет", null, null);
+        final int s = screen;
+        LinearLayout head = ui.card();
+        head.addView(ui.text(title, 18f, Ui.TEXT, true));
+        head.addView(ui.text(car.subtitle(), 12.5f, Ui.TEXT2, false));
+        c.addView(head);
+        LinearLayout load = loadingCard("Смотрю в базах приложения…");
+        c.addView(load, ui.matchTop(10));
+        worker.submit(() -> {
+            List<Capability.Section> secs;
+            try {
+                secs = Capability.of(car.make, car.model, car.year, car.fuel, car.engineL);
+            } catch (RuntimeException e) {
+                AppLog.logError("что умеет для машины", e);
+                onScreen(s, () -> { c.removeView(load); c.addView(errorCard("Не получилось", e + ". Причина в журнале.", null)); });
+                return;
+            }
+            String text = Capability.text(title, secs);
+            onScreen(s, () -> {
+                c.removeView(load);
+                for (Capability.Section sec : secs) {
+                    c.addView(ui.label(sec.title));
+                    LinearLayout card = ui.card();
+                    for (Capability.Line l : sec.lines) {
+                        LinearLayout row = ui.hbox();
+                        int col = l.state == 2 ? Ui.GREEN : l.state == 1 ? Ui.ORANGE : Ui.RED;
+                        row.addView(ui.text(l.state == 2 ? "✓" : l.state == 1 ? "?" : "✗", 15f, col, true));
+                        TextView t = ui.text(l.text, 13.5f, Ui.TEXT, false);
+                        t.setPadding(ui.dp(10), 0, 0, ui.dp(8));
+                        row.addView(t, Ui.weight(1));
+                        card.addView(row);
+                    }
+                    c.addView(card);
+                }
+                TextView legend = ui.text("✓ — точно работает · ? — зависит от машины или адаптера · ✗ — нет", 11.5f, Ui.TEXT2, false);
+                legend.setPadding(ui.dp(4), ui.dp(8), 0, 0);
+                c.addView(legend);
+                LinearLayout btns = ui.hbox();
+                LinearLayout.LayoutParams p1 = Ui.weight(1);
+                p1.rightMargin = ui.dp(6);
+                boolean saved = false;
+                for (Garage.Car g : Garage.all(this)) if (g.id.equals(car.id)) saved = true;
+                if (!saved) btns.addView(ui.button("🚗  В гараж", Ui.PRIMARY, true, () -> {
+                    infoMode = false;
+                    Garage.save(this, car);
+                    Garage.setCurrent(this, car.id);
+                    toast("Сохранено в гараж: " + car.title());
+                    while (stack.size() > 1) stack.pop();
+                    screen++;
+                    refresh();
+                }), p1);
+                LinearLayout.LayoutParams p2 = Ui.weight(1);
+                p2.leftMargin = saved ? 0 : ui.dp(6);
+                btns.addView(ui.button("📤  Поделиться", Ui.PRIMARY, false, () -> {
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("text/plain");
+                    i.putExtra(Intent.EXTRA_TEXT, text);
+                    startActivity(Intent.createChooser(i, "Отправить"));
+                }), p2);
+                c.addView(btns, ui.matchTop(12));
+            });
+        });
+    }
+
+    // ============================== 3.8: подробности кода ошибки ==============================
+
+    private void openCode(String code) {
+        if (code == null || code.length() < 5) return;
+        codeShown = code.substring(0, 5).toUpperCase(Locale.ROOT);
+        go(this::codeScreen);
+    }
+
+    private void codeScreen() {
+        final String code = codeShown;
+        final String make = carMake();
+        LinearLayout c = page(code, null, null);
+        final int s = screen;
+        if (!DtcInfo.known(code)) {
+            LinearLayout load = loadingCard("Ищу код в базах…");
+            c.addView(load);
+            worker.submit(() -> {
+                DtcInfo.get(code);
+                DtcDatabase.preload();
+                onScreen(s, this::refresh);
+            });
+            return;
+        }
+        DtcInfo.Info info = DtcDatabase.standard(code) ? DtcInfo.cached(code) : null;
+        int sev = DtcDatabase.severity(code);
+        int sc = sev == 2 ? Ui.RED : sev == 1 ? Ui.ORANGE : Ui.YELLOW;
+        LinearLayout head = ui.card();
+        LinearLayout hr = ui.hbox();
+        hr.addView(ui.text(code, 26f, sc, true), Ui.weight(1));
+        hr.addView(ui.chip(sev == 2 ? "Срочно" : sev == 1 ? "Внимание" : "Не опасно", sc));
+        head.addView(hr);
+        String ru = DtcDatabase.hasRussian(code) ? DtcDatabase.describe(code) : null;
+        String en = info != null ? info.title : DtcDatabase.english(code, make);
+        if (ru != null) head.addView(ui.text(ru, 16f, Ui.TEXT, true));
+        if (en != null) {
+            TextView t = ui.text((ru != null ? "Официально: " : "") + en, ru != null ? 13f : 16f, ru != null ? Ui.TEXT2 : Ui.TEXT, ru == null);
+            t.setPadding(0, ui.dp(4), 0, 0);
+            head.addView(t);
+        }
+        if (ru == null && en == null) head.addView(ui.text(DtcDatabase.describe(code), 14f, Ui.TEXT, false));
+        if (info != null) {
+            LinearLayout chips = ui.hbox();
+            chips.setPadding(0, ui.dp(10), 0, 0);
+            String[][] fl = {{info.mil ? "1" : "", "Горит Check Engine"}, {info.limp ? "1" : "", "Возможен аварийный режим"},
+                    {info.emissions ? "1" : "", "Влияет на выбросы"}, {info.driveCycle ? "1" : "", "После ремонта нужен ездовой цикл"}};
+            for (String[] f : fl) {
+                if (f[0].isEmpty()) continue;
+                TextView ch = ui.chip(f[1], f[1].startsWith("Возможен") ? Ui.RED : Ui.CYAN);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                lp.rightMargin = ui.dp(6);
+                lp.bottomMargin = ui.dp(6);
+                chips.addView(ch, lp);
+            }
+            if (chips.getChildCount() > 0) {
+                android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+                hs.setHorizontalScrollBarEnabled(false);
+                hs.addView(chips);
+                head.addView(hs);
+            }
+        }
+        c.addView(head);
+        if (info != null) {
+            c.addView(ui.label("Что это значит"));
+            LinearLayout d = ui.card();
+            d.addView(ui.text(info.description, 13.5f, Ui.TEXT, false));
+            c.addView(d);
+            if (!info.causes.isEmpty()) {
+                c.addView(ui.label("Частые причины"));
+                LinearLayout cc = ui.card();
+                for (DtcInfo.Cause k : info.causes) {
+                    LinearLayout row = ui.hbox();
+                    row.setPadding(0, 0, 0, ui.dp(8));
+                    int col = k.likelihood == 3 ? Ui.RED : k.likelihood == 2 ? Ui.ORANGE : Ui.TEXT2;
+                    TextView chip = ui.chip(DtcInfo.likelihoodRu(k.likelihood), col);
+                    row.addView(chip, new LinearLayout.LayoutParams(ui.dp(72), -2));
+                    TextView t = ui.text(k.text, 13.5f, Ui.TEXT, false);
+                    t.setPadding(ui.dp(10), 0, 0, 0);
+                    row.addView(t, Ui.weight(1));
+                    cc.addView(row);
+                }
+                c.addView(cc);
+            }
+            if (!info.symptoms.isEmpty()) {
+                c.addView(ui.label("Признаки"));
+                LinearLayout sy = ui.card();
+                StringBuilder sb = new StringBuilder();
+                for (String x : info.symptoms) sb.append("• ").append(x).append("\n");
+                sy.addView(ui.text(sb.toString().trim(), 13.5f, Ui.TEXT, false));
+                c.addView(sy);
+            }
+            if (!info.difficulty.isEmpty() || info.eurMax > 0) {
+                c.addView(ui.label("Ремонт"));
+                LinearLayout rp = ui.card();
+                if (!info.difficulty.isEmpty()) rp.addView(ui.kv("Сложность", DtcInfo.difficultyRu(info.difficulty), Ui.TEXT));
+                rp.addView(ui.kv("Можно самому", info.diy ? "да" : "лучше в сервисе", info.diy ? Ui.GREEN : Ui.ORANGE));
+                if (info.eurMax > 0) rp.addView(ui.kv("Примерная цена", "€" + info.eurMin + "–" + info.eurMax, Ui.TEXT));
+                c.addView(rp);
+            }
+            if (!info.related.isEmpty()) {
+                c.addView(ui.label("Связанные коды"));
+                LinearLayout rl = ui.hbox();
+                for (String r : info.related) {
+                    TextView ch = ui.chip(r + " ›", Ui.PRIMARY);
+                    ch.setOnClickListener(v -> openCode(r));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                    lp.rightMargin = ui.dp(6);
+                    rl.addView(ch, lp);
+                }
+                android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+                hs.setHorizontalScrollBarEnabled(false);
+                hs.addView(rl);
+                c.addView(hs);
+            }
+        }
+        LinearLayout btns = ui.hbox();
+        LinearLayout.LayoutParams p1 = Ui.weight(1);
+        p1.rightMargin = ui.dp(6);
+        String forTr = info != null ? DtcInfo.text(info) : en;
+        if (forTr != null) {
+            String q = forTr.length() > 4500 ? forTr.substring(0, 4500) : forTr;
+            btns.addView(ui.button("🌐  Перевести", Ui.PRIMARY, true, () -> openUrl("https://translate.google.com/?sl=en&tl=ru&op=translate&text=", q)), p1);
+        }
+        LinearLayout.LayoutParams p2 = Ui.weight(1);
+        p2.leftMargin = forTr != null ? ui.dp(6) : 0;
+        btns.addView(ui.button("🔎  Искать", Ui.PRIMARY, false, () -> openUrl("https://www.google.com/search?q=", code + " " + make)), p2);
+        c.addView(btns, ui.matchTop(14));
+        TextView src = ui.text(info != null ? "Подробности — открытая база OBDex (" + DtcInfo.SOURCE + "), по-английски. Точная причина зависит от машины."
+                : en != null ? "Описание — открытая база кодов (" + DtcDatabase.EN_SOURCE + ")" + (DtcDatabase.standard(code) ? "." : " для марки " + make + ".")
+                : "Подробностей для этого кода в базах нет — поиск покажет, что пишут владельцы этой марки.", 11.5f, Ui.TEXT2, false);
+        src.setPadding(ui.dp(4), ui.dp(10), 0, 0);
+        c.addView(src);
     }
 
     // ============================== 3.7: адаптер ==============================
@@ -1390,7 +1661,36 @@ public class MainActivity extends Activity {
             } finally {
                 if (demo) SimObd.holdRpm = 0;
             }
-            List<EngineTest.Finding> res = EngineTest.analyze(d);
+            Garage.Car car = car();
+            double engineL = demoMode ? 1.8 : car != null ? car.engineL : 0;   // демо: Corolla Hybrid 1,8 л
+            List<EngineTest.Finding> res = EngineTest.analyze(d, engineL);
+            // 3.8: сравнение с прошлым тестом этой же машины (по VIN, иначе по машине в гараже)
+            String key = "engine_base_" + (!lastVin.isEmpty() ? lastVin : car != null ? car.id : "");
+            if (!key.endsWith("_")) {
+                Map<String, Double> cur = EngineTest.summary(d);
+                try {
+                    String old = prefs().getString(key, "");
+                    if (!old.isEmpty()) {
+                        org.json.JSONObject o = new org.json.JSONObject(old);
+                        Map<String, Double> prev = new HashMap<>();
+                        org.json.JSONObject v = o.getJSONObject("v");
+                        for (java.util.Iterator<String> it = v.keys(); it.hasNext(); ) {
+                            String k = it.next();
+                            prev.put(k, v.getDouble(k));
+                        }
+                        EngineTest.Finding cmp = EngineTest.compare(prev, cur, o.optString("when"));
+                        if (cmp != null) res.add(cmp);
+                    }
+                    org.json.JSONObject v = new org.json.JSONObject();
+                    for (Map.Entry<String, Double> e : cur.entrySet()) if (!e.getValue().isNaN()) v.put(e.getKey(), e.getValue());
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("when", new SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(new Date()));
+                    o.put("v", v);
+                    prefs().edit().putString(key, o.toString()).apply();
+                } catch (org.json.JSONException e) {
+                    AppLog.log("Тест двигателя: прошлый результат не прочитался: " + e);
+                }
+            }
             AppLog.log("Тест двигателя: " + res.size() + " пунктов");
             onScreen(s, () -> {
                 engineFindings = res;
@@ -1683,6 +1983,7 @@ public class MainActivity extends Activity {
             DtcDatabase.preload();
             List<Integer> d = ObdParser.findData(obd.send("020200", 4000), 2, 0x02);
             if (d != null && d.size() >= 3 && (d.get(1) != 0 || d.get(2) != 0)) cause = ObdParser.dtcCode(d.get(1), d.get(2));
+            if (!cause.isEmpty()) DtcInfo.get(cause);
             int[] want = {0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x2F, 0x33, 0x42, 0x46, 0x5C, 0x1F};
             for (int pid : want) {
                 List<Integer> r = ObdParser.findData(obd.send(String.format(Locale.ROOT, "02%02X00", pid), 2500), 2, pid);
@@ -1705,6 +2006,8 @@ public class MainActivity extends Activity {
                     LinearLayout h = ui.card();
                     h.addView(ui.text("Сохранён из-за ошибки " + causeF, 16f, Ui.ORANGE, true));
                     h.addView(ui.text(DtcDatabase.describe(causeF, carMake()), 13.5f, Ui.TEXT, false));
+                    h.addView(ui.text("Подробнее о коде ›", 13f, Ui.PRIMARY, true));
+                    h.setOnClickListener(v -> openCode(causeF));
                     c.addView(h);
                 }
                 c.addView(ui.label("Состояние двигателя в тот момент"));
@@ -2466,11 +2769,11 @@ public class MainActivity extends Activity {
 
     // ============================== что поддерживается ==============================
 
+    /** 3.8: полный разбор «что умеет» вместо короткого окна. */
     private void showSupport(Garage.Car car) {
-        StringBuilder sb = new StringBuilder();
-        for (String l : VehicleCatalog.support(car.make, car.year, car.fuel)) sb.append(l).append("\n\n");
-        new AlertDialog.Builder(this).setTitle("Что умеет приложение с " + car.title() + (car.year > 0 ? " " + car.year : ""))
-                .setMessage(sb.toString().trim()).setPositiveButton("Понятно", null).show();
+        editCar = car;
+        infoMode = false;
+        go(this::capabilityScreen);
     }
 
     // ============================== все блоки (CAN) ==============================
@@ -2554,9 +2857,11 @@ public class MainActivity extends Activity {
                     fr.addView(ui.text(f.code, 15f, Ui.ORANGE, true), Ui.weight(1));
                     fr.addView(ui.chip(f.state, f.state.equals("активна") ? Ui.RED : Ui.ORANGE));
                     card.addView(fr);
-                    TextView d = ui.text(DtcDatabase.describe(f.code.substring(0, 5), carMake()), 13f, Ui.TEXT2, false);
+                    TextView d = ui.text(DtcDatabase.describe(f.code.substring(0, 5), carMake()) + "  ›", 13f, Ui.TEXT2, false);
                     d.setPadding(0, ui.dp(2), 0, ui.dp(8));
                     card.addView(d);
+                    fr.setOnClickListener(v -> openCode(f.code));
+                    d.setOnClickListener(v -> openCode(f.code));
                 }
                 List<AllModules.Module> one = new ArrayList<>();
                 one.add(m);

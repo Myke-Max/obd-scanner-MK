@@ -269,9 +269,9 @@ public final class DtcDatabase {
         b("U0184", "Потеряна связь с магнитолой");
         b("U0401", "Неверные данные от блока двигателя");
         b("U0415", "Неверные данные от блока АБС");
-        b("C0035", "Датчик скорости переднего левого колеса — цепь");
-        b("C0040", "Датчик скорости переднего правого колеса — цепь");
-        b("C0045", "Датчик скорости заднего левого колеса — цепь");
+        b("C0035", "Питание датчика скорости переднего правого колеса (у старых GM — цепь датчика переднего левого)");
+        b("C0040", "Выключатель педали тормоза A (у старых GM — цепь датчика скорости переднего правого колеса)");
+        b("C0045", "Датчик давления тормозов B (у старых GM — цепь датчика скорости заднего левого колеса)");
         b("C0050", "Датчик скорости заднего правого колеса — цепь");
         b("C0110", "Мотор насоса АБС — цепь");
         b("C0265", "Реле мотора АБС — цепь");
@@ -345,7 +345,10 @@ public final class DtcDatabase {
         if (code == null || code.length() < 5) return null;
         preload();
         List<String[]> l = en.get(code.substring(0, 5).toUpperCase());
-        if (l == null) return null;
+        if (l == null) {
+            DtcInfo.Info ox = standard(code) ? DtcInfo.cached(code) : null;
+            return ox != null && !ox.title.isEmpty() ? ox.title : null;
+        }
         if (make != null) {
             for (String[] mk : MAKES) {
                 if (!mk[0].equalsIgnoreCase(make.trim())) continue;
@@ -353,8 +356,25 @@ public final class DtcDatabase {
             }
         }
         if (!standard(code)) return null;
+        DtcInfo.Info ox = DtcInfo.cached(code);   // 3.8: у стандартных кодов — проверенное название OBDex
+        if (ox != null && !ox.title.isEmpty()) return ox.title;
         for (String[] e : l) if (e[0].equals("GENERIC") && !e[1].equals("Manufacturer Controlled DTC")) return e[1];
         return null;
+    }
+
+    /** 3.8: сколько кодов марки (не стандартных) есть в открытой базе для этой марки (с родственными). */
+    static int makeCount(String make) {
+        if (make == null) return 0;
+        preload();
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (String[] mk : MAKES) if (mk[0].equalsIgnoreCase(make.trim())) for (int i = 1; i < mk.length; i++) names.add(mk[i]);
+        if (names.isEmpty()) return 0;
+        int n = 0;
+        for (Map.Entry<String, List<String[]>> e : en.entrySet()) {
+            if (standard(e.getKey())) continue;
+            for (String[] x : e.getValue()) if (names.contains(x[0])) { n++; break; }
+        }
+        return n;
     }
 
     /** Есть ли у кода своё описание по-русски (не общее «стандартная ошибка: …»). */

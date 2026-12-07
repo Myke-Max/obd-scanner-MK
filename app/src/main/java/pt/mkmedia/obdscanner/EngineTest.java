@@ -20,7 +20,7 @@ final class EngineTest {
     static final int IDLE = 0, REV = 1, LOAD = 2;
     static final String[] PHASES = {"Холостой ход", "2500 об/мин", "Холостой с нагрузкой"};
     /** Датчики теста: обороты, температура, коррекции банков 1–2, лямбда б1д1 и б1д2, нагрузка, напряжение, контур. */
-    static final int[] PIDS = {0x0C, 0x05, 0x06, 0x07, 0x08, 0x09, 0x14, 0x15, 0x04, 0x42, 0x03};
+    static final int[] PIDS = {0x0C, 0x05, 0x06, 0x07, 0x08, 0x09, 0x14, 0x15, 0x04, 0x42, 0x03, 0x10};   // 3.8: + расход воздуха
 
     static final class Data {
         /** фаза → PID → замеры. PID 0x03 хранится как первый байт (состояние контура банка 1). */
@@ -126,6 +126,11 @@ final class EngineTest {
     }
 
     static List<Finding> analyze(Data d) {
+        return analyze(d, 0);
+    }
+
+    /** engineL — объём двигателя в литрах (0 — неизвестен): для нормы расхода воздуха на холостом. */
+    static List<Finding> analyze(Data d, double engineL) {
         List<Finding> out = new ArrayList<>();
         List<Double> idleRpm = d.get(IDLE, 0x0C);
         if (idleRpm.isEmpty() || mean(idleRpm) < 400) {
@@ -261,6 +266,18 @@ final class EngineTest {
             else out.add(new Finding(0, "Катализатор работает", String.format(Locale.ROOT, "Задний зонд ровный: около %.2f В.", m)));
         }
 
+        // 3.8: расход воздуха на холостом — около 1 г/с на литр объёма (грубая проверка, разные источники дают похожее)
+        double maf = mean(d.get(IDLE, 0x10));
+        if (warm && engineL > 0 && !Double.isNaN(maf)) {
+            double r = maf / engineL;
+            String nums = String.format(Locale.ROOT, "%.1f г/с при норме около %.1f г/с для %.1f л", maf, engineL, engineL);
+            if (r < 0.6) out.add(new Finding(1, "Расход воздуха на холостом мал", nums
+                    + ". Датчик расхода воздуха (MAF) занижает (загрязнён) или воздух подсасывается после него."));
+            else if (r > 1.8) out.add(new Finding(1, "Расход воздуха на холостом велик", nums
+                    + ". Проверьте, что кондиционер и обогревы выключены; иначе датчик расхода воздуха завышает или двигатель нагружен."));
+            else out.add(new Finding(0, "Расход воздуха на холостом в норме", nums + "."));
+        }
+
         // зарядка
         double vi = mean(d.get(IDLE, 0x42)), vl = mean(d.get(LOAD, 0x42));
         if (!Double.isNaN(vi)) {
@@ -300,6 +317,38 @@ final class EngineTest {
             out.add(new Finding(0, "Счётчики пропусков по цилиндрам машина не отдаёт", "Остальные тесты режима 06 — на экране «Тесты датчиков»."));
         }
         return out;
+    }
+
+    // ---------------- 3.8: сравнение с прошлым тестом этой же машины ----------------
+
+    /** Главные числа теста: коррекции, обороты, напряжение, расход воздуха (NaN — нет данных). */
+    static Map<String, Double> summary(Data d) {
+        Map<String, Double> m = new LinkedHashMap<>();
+        m.put("trimIdle", trim(d, IDLE, 1));
+        m.put("trimRev", trim(d, REV, 1));
+        m.put("rpm", mean(d.get(IDLE, 0x0C)));
+        m.put("volt", mean(d.get(IDLE, 0x42)));
+        m.put("maf", mean(d.get(IDLE, 0x10)));
+        return m;
+    }
+
+    /** Что изменилось с прошлого теста (prev — его числа, when — дата). null — сравнить нечего. */
+    static Finding compare(Map<String, Double> prev, Map<String, Double> cur, String when) {
+        if (prev == null || prev.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder();
+        int level = 0;
+        String[][] k = {{"trimIdle", "смесь на холостом", "%+.1f %%"}, {"trimRev", "смесь на 2500", "%+.1f %%"},
+                {"rpm", "холостой ход", "%.0f об/мин"}, {"volt", "зарядка", "%.1f В"}, {"maf", "расход воздуха", "%.1f г/с"}};
+        for (String[] x : k) {
+            Double a = prev.get(x[0]), b = cur.get(x[0]);
+            if (a == null || b == null || a.isNaN() || b.isNaN()) continue;
+            sb.append(x[1]).append(": ").append(String.format(Locale.ROOT, x[2], a)).append(" → ").append(String.format(Locale.ROOT, x[2], b)).append("\n");
+            if (x[0].startsWith("trim") && Math.abs(b - a) > 5) level = 1;
+            if (x[0].equals("volt") && a - b > 0.5) level = 1;
+        }
+        if (sb.length() == 0) return null;
+        return new Finding(level, level == 1 ? "С прошлого теста (" + when + ") показатели заметно изменились" : "С прошлого теста (" + when + ") без заметных изменений",
+                sb.toString().trim() + (level == 1 ? "\nСдвиг смеси больше 5 % или падение зарядки больше 0,5 В — что-то начало меняться." : ""));
     }
 
     static String report(List<Finding> f) {
