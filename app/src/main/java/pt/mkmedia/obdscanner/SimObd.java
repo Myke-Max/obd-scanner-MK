@@ -119,6 +119,10 @@ final class SimObd extends ObdConnection {
 
     private String module(String c) {
         String h = header;
+        // 3.4: пробег в нескольких блоках (123 456 км): стандарт UDS, Toyota 0103 (приборка/шлюз, единицы км), Toyota 21 28
+        if (c.equals("22F4A6") && h.equals("7E0")) return "62F4A6" + "0012D687";
+        if (c.equals("220103") && (h.equals("747") || h.equals("700"))) return "620103" + "01" + "01E240";
+        if (c.equals("2128") && h.equals("7E0")) return "6128" + "01E240";
         boolean known = h.equals("7E0") || h.equals("760") || h.equals("770") || h.equals("7C0");
         if (!known) return null;
         if (c.equals("3E00")) return "7E00";

@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     private String dtcExtra = "";
     private long dtcTime = 0;
     private List<AllModules.Module> modules = null;   // 3.1: ошибки всех блоков (CAN)
+    private List<Odometer.Reading> odoReadings = null;  // 3.4: пробег по блокам
 
     // экраны: стек для кнопки «Назад»; номер экрана — фоновые задачи не трогают чужой экран
     private final Deque<Runnable> stack = new ArrayDeque<>();
@@ -294,8 +295,10 @@ public class MainActivity extends Activity {
                 ui.tile("🧩", "Все блоки", "Ошибки ABS, подушек, кузова и др. — и их стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); }),
                 ui.tile("🛞", "Блоки и пробег", "Пробег в блоках, проверка скрутки", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); })));
         c.addView(ui.pair(
-                ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen)),
-                ui.tile("📤", "Отчёт", "Отправить или переслать отчёт", Ui.GREEN, () -> go(this::reportScreen))));
+                ui.tile("📏", "Пробег по блокам", "Пробег из нескольких блоков и сравнение", Ui.CYAN, () -> { if (needConnection()) go(this::odometerScreen); }),
+                ui.tile("📋", "История", "Прошлые проверки и что изменилось", Ui.PRIMARY, () -> go(this::historyScreen))));
+        c.addView(ui.pair(
+                ui.tile("📤", "Отчёт", "Отправить или переслать отчёт", Ui.GREEN, () -> go(this::reportScreen)), null));
         c.addView(ui.pair(
                 ui.tile("🔧", "Сервис", "Сброс ТО, аккумулятор, тесты датчиков, разгон и расход", Ui.ORANGE, () -> go(this::serviceScreen)),
                 ui.tile("⚙️", "Настройки", "Telegram, заметки, журнал", Ui.TEXT2, () -> go(this::settingsScreen))));
@@ -417,6 +420,7 @@ public class MainActivity extends Activity {
         readiness = null;
         lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
         modules = null;
+        odoReadings = null;
         sessionAnomalies.clear();
         EcuScanner.lastClusterKm = -1; // пробег прошлой машины не должен попасть к новой
         deviceName = dev.getName() != null ? dev.getName() : dev.getAddress();
@@ -1280,6 +1284,74 @@ public class MainActivity extends Activity {
         c.addView(ui.button("🔧  Поправить пробег в отчёте", Ui.ORANGE, false, this::editKm), ui.matchTop(12));
     }
 
+    // ============================== пробег по блокам (3.4) ==============================
+
+    private void odometerScreen() {
+        LinearLayout c = page("Пробег по блокам", odoReadings != null ? "Обновить" : null, () -> { odoReadings = null; refresh(); });
+        final int s = screen;
+        Garage.Car car = Garage.current(this);
+        String make = car != null && !car.make.isEmpty() ? car.make : VehicleCatalog.makeFromVin(lastVin);
+        String model = car != null ? car.model : "";
+        if (obd != null && !obd.can) {
+            LinearLayout e = ui.card();
+            e.addView(ui.text("У этой машины старая шина K-line", 16f, Ui.TEXT, true));
+            e.addView(ui.text("Способы ниже работают по CAN. Для старых машин поиск пробега — в «Блоки и пробег».", 13.5f, Ui.TEXT2, false));
+            c.addView(e);
+            return;
+        }
+        if (odoReadings == null) {
+            TextView expl = ui.text("Приложение спросит пробег у всех блоков, где способ известен: по стандарту OBD (машины ~2019+), "
+                    + "у VAG — в приборке, ABS, руле, шлюзе, у остальных марок — по базе OBDb (" + (make.isEmpty() ? "марка не выбрана — только стандарт" : make) + "). "
+                    + "Если пробег в блоках расходится — повод проверить машину. Только чтение, около минуты.", 13.5f, Ui.TEXT2, false);
+            expl.setPadding(ui.dp(4), 0, 0, ui.dp(12));
+            c.addView(expl);
+            LinearLayout prog = ui.card();
+            TextView pt = mono("");
+            prog.addView(pt);
+            prog.setVisibility(View.GONE);
+            TextView start = ui.button("▶  Прочитать пробег", Ui.CYAN, true, () -> {});
+            start.setOnClickListener(v -> {
+                start.setVisibility(View.GONE);
+                prog.setVisibility(View.VISIBLE);
+                pt.setText("Начинаю…");
+                runTask(() -> {
+                    Progress.listener = t -> onScreen(s, () -> pt.setText(t));
+                    List<Odometer.Reading> res;
+                    try {
+                        res = Odometer.readAll(obd, make, model);
+                    } finally {
+                        Progress.listener = null;
+                    }
+                    ui(() -> {
+                        odoReadings = res;
+                        if (screen == s) refresh();
+                    });
+                });
+            });
+            c.addView(start);
+            c.addView(prog, ui.matchTop(12));
+            return;
+        }
+        String verdict = Odometer.verdict(odoReadings);
+        LinearLayout sum = ui.card();
+        sum.addView(ui.text(verdict, 16f, verdict.startsWith("⚠") ? Ui.ORANGE : verdict.startsWith("✓") ? Ui.GREEN : Ui.TEXT, true));
+        c.addView(sum);
+        if (!odoReadings.isEmpty()) {
+            c.addView(ui.label("Где прочитано"));
+            LinearLayout card = ui.card();
+            for (Odometer.Reading r : odoReadings) {
+                card.addView(ui.kv(r.name + " · " + r.module, String.format(Locale.ROOT, "%,.0f км", r.km).replace(',', ' '), Ui.TEXT));
+                TextView src = ui.text(r.source + (r.unitNote.isEmpty() ? "" : " · на приборке " + r.unitNote), 11.5f, Ui.TEXT2, false);
+                src.setPadding(0, 0, 0, ui.dp(6));
+                card.addView(src);
+            }
+            c.addView(card);
+        }
+        TextView lic = ui.text("Способы чтения для марок — база OBDb (github.com/OBDb), лицензия CC BY-SA 4.0. Пробег в машину не записывается.", 11.5f, Ui.TEXT2, false);
+        lic.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(lic);
+    }
+
     // ============================== что поддерживается ==============================
 
     private void showSupport(Garage.Car car) {
@@ -1676,6 +1748,14 @@ public class MainActivity extends Activity {
         if (!lastLiveText.isEmpty()) sb.append(lastLiveText).append("\n");
         if (!lastScanText.isEmpty()) sb.append(lastScanText);
         if (modules != null) sb.append("\n").append(AllModules.report(modules));
+        if (odoReadings != null) {
+            sb.append("\nПРОБЕГ ПО БЛОКАМ\n");
+            for (Odometer.Reading r : odoReadings) {
+                sb.append(String.format(Locale.ROOT, "  %s %s: %.0f км%s (%s)%n", r.module, r.name, r.km,
+                        r.unitNote.isEmpty() ? "" : " = " + r.unitNote, r.source));
+            }
+            sb.append(Odometer.verdict(odoReadings)).append("\n");
+        }
         return sb.toString();
     }
 
