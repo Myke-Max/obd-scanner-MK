@@ -28,6 +28,7 @@ final class SimObd extends ObdConnection {
     private boolean absCleared = false;
 
     SimObd() {
+        transport = "без адаптера";
         can = true;
         carResponding = true;
         logTraffic = false;

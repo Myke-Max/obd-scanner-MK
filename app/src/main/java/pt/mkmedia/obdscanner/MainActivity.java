@@ -1272,7 +1272,9 @@ public class MainActivity extends Activity {
                 else if (f.level == 1) warn++;
             }
             LinearLayout sum = ui.card();
-            sum.addView(ui.text(bad + warn == 0 ? "✓ Скрытых неисправностей не найдено" : "Найдено: неисправностей " + bad + ", обратить внимание " + warn,
+            String head = bad + warn == 0 ? "✓ Скрытых неисправностей не найдено"
+                    : "Найдено: " + (bad > 0 ? "неисправностей " + bad + (warn > 0 ? ", " : "") : "") + (warn > 0 ? "обратить внимание " + warn : "");
+            sum.addView(ui.text(head,
                     17f, bad > 0 ? Ui.RED : warn > 0 ? Ui.ORANGE : Ui.GREEN, true));
             TextView n = ui.text("Это подсказка, что проверить, а не окончательный диагноз. Итог уже в отчёте.", 12.5f, Ui.TEXT2, false);
             n.setPadding(0, ui.dp(6), 0, 0);
