@@ -352,23 +352,52 @@ public class MainActivity extends Activity {
     }
 
     private void chooseDevice() {
+        // 3.3: первая строка — «Демо-машина»: проверить все экраны без машины и без адаптера
         BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-        if (ad == null || !ad.isEnabled()) {
-            toast("Включите Bluetooth на телефоне и нажмите ещё раз.");
-            return;
-        }
-        List<BluetoothDevice> list = new ArrayList<>(ad.getBondedDevices());
-        if (list.isEmpty()) {
-            toast("Нет связанных устройств. В настройках Bluetooth свяжите адаптер (PIN 1234 или 0000).");
-            return;
-        }
+        List<BluetoothDevice> list = new ArrayList<>();
+        if (ad != null && ad.isEnabled()) list.addAll(ad.getBondedDevices());
         list.sort((x, y) -> Boolean.compare(looksLikeObd(y), looksLikeObd(x)));
-        String[] names = new String[list.size()];
-        for (int i = 0; i < names.length; i++) {
+        String[] names = new String[list.size() + 1];
+        names[0] = "🧪 Демо-машина (без адаптера)\nпроверить приложение без машины";
+        for (int i = 0; i < list.size(); i++) {
             BluetoothDevice d = list.get(i);
-            names[i] = (d.getName() != null ? d.getName() : "Без имени") + "\n" + d.getAddress();
+            names[i + 1] = (d.getName() != null ? d.getName() : "Без имени") + "\n" + d.getAddress();
         }
-        new AlertDialog.Builder(this).setTitle("Выберите адаптер").setItems(names, (dlg, i) -> connect(list.get(i))).show();
+        String title = ad == null || !ad.isEnabled() ? "Bluetooth выключен — доступна демо-машина"
+                : list.isEmpty() ? "Нет связанных адаптеров (PIN 1234 или 0000)" : "Выберите адаптер";
+        new AlertDialog.Builder(this).setTitle(title)
+                .setItems(names, (dlg, i) -> { if (i == 0) connectDemo(); else connect(list.get(i - 1)); }).show();
+    }
+
+    private void connectDemo() {
+        liveRunning = false;
+        worker.submit(() -> {
+            if (obd != null) obd.close();
+            obd = new SimObd();
+            connected = true;
+            deviceName = "Демо-машина";
+            lastVin = SimObd.VIN;
+            supportedPids = null;
+            dtcStored = dtcPending = dtcPermanent = null;
+            readiness = null;
+            modules = null;
+            lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
+            sessionAnomalies.clear();
+            EcuScanner.lastClusterKm = -1;
+            try {
+                voltage = obd.send("ATRV", 1500);
+                protocol = obd.send("ATDP", 1500).replace("AUTO,", "").trim();
+            } catch (IOException ignored) {
+            }
+            AppLog.log("Подключена демо-машина");
+            ui(() -> {
+                StringBuilder sb = new StringBuilder("Это программа-эмулятор, не настоящая машина. На ней можно проверить:\n");
+                for (String x : SimObd.covers()) sb.append("• ").append(x).append("\n");
+                new AlertDialog.Builder(this).setTitle("🧪 Демо-машина подключена").setMessage(sb.toString().trim())
+                        .setPositiveButton("Понятно", null).show();
+                refresh();
+            });
+        });
     }
 
     private boolean looksLikeObd(BluetoothDevice d) {
