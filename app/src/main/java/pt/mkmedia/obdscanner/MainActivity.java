@@ -2174,21 +2174,27 @@ public class MainActivity extends Activity {
         if (pdf != null) shareFile(pdf, "application/pdf", "Отчёт о проверке машины");
     }
 
+    /** Заголовок отчёта: {машина, дата · VIN · пробег}. */
+    String[] buyerHead() {
+        Garage.Car car = car();
+        String title = demoMode ? "Демо-машина (" + DEMO_MAKE + " " + DEMO_MODEL + ")" : car != null ? car.title() : "Машина";
+        String date = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(new Date());
+        StringBuilder meta = new StringBuilder(date);
+        if (car != null && !demoMode && !car.subtitle().isEmpty()) meta.append(" · ").append(car.subtitle());
+        if (!lastVin.isEmpty() && (car == null || demoMode || !car.subtitle().contains(lastVin))) meta.append(" · VIN ").append(lastVin);
+        if (EcuScanner.lastClusterKm > 0) meta.append(" · пробег на приборке ").append(ServicePlan.fmt(EcuScanner.lastClusterKm)).append(" км");
+        return new String[]{title, meta.toString()};
+    }
+
     /** Собрать PDF в папку cache/reports; null — не получилось (причина в журнале). */
     java.io.File writeBuyerPdf() {
         try {
             java.io.File dir = new java.io.File(getCacheDir(), "reports");
             if (!dir.exists() && !dir.mkdirs()) throw new IOException("папка не создалась: " + dir);
-            Garage.Car car = car();
-            String title = demoMode ? "Демо-машина (" + DEMO_MAKE + " " + DEMO_MODEL + ")" : car != null ? car.title() : "Машина";
-            String date = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(new Date());
-            StringBuilder meta = new StringBuilder(date);
-            if (car != null && !demoMode && !car.subtitle().isEmpty()) meta.append(" · ").append(car.subtitle());
-            if (!lastVin.isEmpty() && (car == null || !car.subtitle().contains(lastVin))) meta.append(" · VIN ").append(lastVin);
-            if (EcuScanner.lastClusterKm > 0) meta.append(" · пробег на приборке ").append(ServicePlan.fmt(EcuScanner.lastClusterKm)).append(" км");
+            String[] head = buyerHead();
             List<BuyerReport.Line> lines = BuyerReport.summary(buyerInput());
             java.io.File f = new java.io.File(dir, "otchet_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ROOT).format(new Date()) + ".pdf");
-            BuyerReport.writePdf(f, title, meta.toString(), lines, buildReportText(), "OBD Сканер " + BuildConfig.VERSION_NAME);
+            BuyerReport.writePdf(f, head[0], head[1], lines, buildReportText(), "OBD Сканер " + BuildConfig.VERSION_NAME);
             AppLog.log("PDF-отчёт: " + f.getName() + ", " + f.length() + " байт");
             return f;
         } catch (Exception e) {

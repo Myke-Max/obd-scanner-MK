@@ -136,28 +136,66 @@ final class BuyerReport {
 
     private static final int W = 595, H = 842, M = 40;   // A4 в пунктах
 
-    private static final class Pager {
+    /** Куда рисуются страницы: PDF на телефоне, картинки — в автотесте (PDF в среде тестов не создаётся). */
+    interface PageSink {
+        Canvas begin(int n);
+
+        void end();
+    }
+
+    static final class PdfSink implements PageSink {
         final PdfDocument doc = new PdfDocument();
-        PdfDocument.Page page;
+        private PdfDocument.Page page;
+
+        @Override
+        public Canvas begin(int n) {
+            page = doc.startPage(new PdfDocument.PageInfo.Builder(W, H, n).create());
+            return page.getCanvas();
+        }
+
+        @Override
+        public void end() {
+            doc.finishPage(page);
+            page = null;
+        }
+    }
+
+    /** Страницы картинками (для автотеста). */
+    static final class BitmapSink implements PageSink {
+        final List<android.graphics.Bitmap> pages = new ArrayList<>();
+
+        @Override
+        public Canvas begin(int n) {
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(W, H, android.graphics.Bitmap.Config.ARGB_8888);
+            pages.add(b);
+            Canvas c = new Canvas(b);
+            c.drawColor(Color.WHITE);
+            return c;
+        }
+
+        @Override
+        public void end() {
+        }
+    }
+
+    private static final class Pager {
+        final PageSink sink;
         Canvas c;
         float y;
         int n;
+        boolean open;
         final String footer;
 
-        Pager(String footer) {
+        Pager(PageSink sink, String footer) {
+            this.sink = sink;
             this.footer = footer;
-            try {
-                next();
-            } catch (RuntimeException e) {
-                doc.close();
-                throw e;
-            }
+            next();
         }
 
         void next() {
-            if (page != null) finish();
-            page = doc.startPage(new PdfDocument.PageInfo.Builder(W, H, ++n).create());
-            c = page.getCanvas();
+            if (open) finish();
+            c = sink.begin(++n);
+            open = true;
             y = M;
         }
 
@@ -166,8 +204,8 @@ final class BuyerReport {
             p.setTextSize(8);
             p.setColor(Color.GRAY);
             c.drawText(footer + " · стр. " + n, M, H - 20, p);
-            doc.finishPage(page);
-            page = null;
+            sink.end();
+            open = false;
         }
 
         /** Абзац; переносит на новую страницу по строкам. */
@@ -195,32 +233,37 @@ final class BuyerReport {
         return state == OK ? 0xFF1B8A3A : state == WARN ? 0xFFD07A00 : state == BAD ? 0xFFC62828 : 0xFF777777;
     }
 
+    static void render(PageSink sink, String car, String meta, List<Line> lines, String details, String footer) {
+        Pager pg = new Pager(sink, footer);
+        pg.para("Отчёт о проверке машины", paint(20, Color.BLACK, true), 4);
+        pg.para(car, paint(14, Color.BLACK, true), 2);
+        pg.para(meta, paint(10, Color.DKGRAY, false), 12);
+        String v = verdict(lines);
+        pg.para(v, paint(14, v.startsWith("✓") ? color(OK) : v.startsWith("⚠") ? color(WARN) : color(BAD), true), 10);
+        for (Line l : lines) {
+            pg.para(mark(l.state) + "  " + l.title, paint(11.5f, color(l.state), true), 1);
+            pg.para(l.text, paint(10, Color.DKGRAY, false), 6);
+        }
+        pg.y += 8;
+        pg.para("Подробно", paint(14, Color.BLACK, true), 6);
+        TextPaint mono = paint(8.5f, Color.BLACK, false);
+        mono.setTypeface(Typeface.MONOSPACE);
+        for (String part : details.split("\n")) pg.para(part.isEmpty() ? " " : part, mono, 0);
+        pg.y += 10;
+        pg.para("Приложение только читает данные машины. Итог — по данным OBD; осмотр мастером он не заменяет.",
+                paint(8.5f, Color.GRAY, false), 0);
+        pg.finish();
+    }
+
     static void writePdf(File out, String car, String meta, List<Line> lines, String details, String footer) throws IOException {
-        Pager pg = new Pager(footer);   // если создать страницу не вышло — документ закрывается в самом Pager
+        PdfSink sink = new PdfSink();
         try {
-            pg.para("Отчёт о проверке машины", paint(20, Color.BLACK, true), 4);
-            pg.para(car, paint(14, Color.BLACK, true), 2);
-            pg.para(meta, paint(10, Color.DKGRAY, false), 12);
-            String v = verdict(lines);
-            pg.para(v, paint(14, v.startsWith("✓") ? color(OK) : v.startsWith("⚠") ? color(WARN) : color(BAD), true), 10);
-            for (Line l : lines) {
-                pg.para(mark(l.state) + "  " + l.title, paint(11.5f, color(l.state), true), 1);
-                pg.para(l.text, paint(10, Color.DKGRAY, false), 6);
-            }
-            pg.y += 8;
-            pg.para("Подробно", paint(14, Color.BLACK, true), 6);
-            TextPaint mono = paint(8.5f, Color.BLACK, false);
-            mono.setTypeface(Typeface.MONOSPACE);
-            for (String part : details.split("\n")) pg.para(part.isEmpty() ? " " : part, mono, 0);
-            pg.y += 10;
-            pg.para("Приложение только читает данные машины. Итог — по данным OBD; осмотр мастером он не заменяет.",
-                    paint(8.5f, Color.GRAY, false), 0);
-            pg.finish();
+            render(sink, car, meta, lines, details, footer);
             try (FileOutputStream fo = new FileOutputStream(out)) {
-                pg.doc.writeTo(fo);
+                sink.doc.writeTo(fo);
             }
         } finally {
-            pg.doc.close();
+            sink.doc.close();
         }
     }
 }
