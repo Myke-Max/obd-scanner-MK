@@ -20,8 +20,11 @@ public final class LiveRelay {
     private static Thread thread;
     private static volatile String lastError = "";
 
+    /** 3.2.1: в автотестах (поддельный адаптер) журнал на компьютер не отправляется. */
+    static volatile boolean disabled = false;
+
     public static boolean enabled() {
-        return !BuildConfig.LIVE_LOG_URL.isEmpty() && !BuildConfig.LIVE_LOG_TOKEN.isEmpty();
+        return !disabled && !BuildConfig.LIVE_LOG_URL.isEmpty() && !BuildConfig.LIVE_LOG_TOKEN.isEmpty();
     }
 
     /** Добавить строку журнала в очередь отправки. */
