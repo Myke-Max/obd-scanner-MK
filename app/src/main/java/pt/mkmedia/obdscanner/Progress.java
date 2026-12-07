@@ -17,6 +17,9 @@ public final class Progress {
 
     private static long lastShown = 0;
 
+    /** 3.10.2: общий этап долгого опроса (первой строкой над полосой), null — нет. Полоса — ход текущего шага внутри этапа. */
+    public static volatile String outer;
+
     /** stage — что делается; done из total — сколько сделано. Экран обновляется не чаще 4 раз в секунду. */
     public static void set(String stage, int done, int total) {
         Listener l = listener;
@@ -28,6 +31,7 @@ public final class Progress {
         StringBuilder bar = new StringBuilder();
         for (int i = 0; i < 20; i++) bar.append(i < pct / 5 ? '█' : '░');
         String time = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date(now));
-        l.on(bar + "  " + pct + " %\n" + stage + " (" + done + " из " + total + ")\nпоследний шаг: " + time);
+        String o = outer;
+        l.on((o == null ? "" : o + "\n") + bar + "  " + pct + " %\n" + stage + " (" + done + " из " + total + ")\nпоследний шаг: " + time);
     }
 }

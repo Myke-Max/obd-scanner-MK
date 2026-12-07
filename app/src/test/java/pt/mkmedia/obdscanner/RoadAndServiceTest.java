@@ -129,4 +129,21 @@ public class RoadAndServiceTest {
         assertTrue(BuyerReport.verdict(l).startsWith("✗"));
         assertNotNull(BuyerReport.text(l));
     }
+
+    @Test
+    public void progressShowsOverallStage() {
+        String[] got = new String[1];
+        Progress.listener = t -> got[0] = t;
+        try {
+            Progress.outer = "Проход 4 из 4: чтение найденных блоков — блок 2 из 3 (адрес C1)";
+            Progress.set("запросы 22", 512, 512);
+            assertTrue(got[0], got[0].startsWith("Проход 4 из 4: чтение найденных блоков — блок 2 из 3") && got[0].contains("запросы 22 (512 из 512)"));
+            Progress.outer = null;
+            Progress.set("x", 1, 1);
+            assertTrue(got[0], got[0].startsWith("█"));
+        } finally {
+            Progress.listener = null;
+            Progress.outer = null;
+        }
+    }
 }

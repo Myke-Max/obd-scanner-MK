@@ -54,7 +54,8 @@ public final class ToyotaScanner {
             for (int hi = 0x70; hi <= 0x7E; hi++) {
                 for (int lo = 0; lo <= 7; lo++) {
                     int req = (hi << 4) | lo;
-                    Progress.set("Ищу блоки на шине CAN", (hi - 0x70) * 8 + lo, 120);
+                    Progress.outer = "Этап 1 из 2: поиск блоков на шине CAN";
+                    Progress.set("адрес " + hex3((hi << 4) | lo), (hi - 0x70) * 8 + lo + 1, 120);
                     select(obd, req);
                     List<Integer> r = EcuScanner.udsRequest(obd, "2101", 1000);
                     if (r != null) {
@@ -72,8 +73,10 @@ public final class ToyotaScanner {
             sb.append("Отвечают блоки: ").append(String.join(", ", responders)).append("\n\n");
 
             // 2. Что отдаёт каждый блок на «21 01…21 FF»
+            int k = 0;
             for (String id : responders) {
                 int req = Integer.parseInt(id, 16);
+                Progress.outer = "Этап 2 из 2: чтение найденных блоков — блок " + (++k) + " из " + responders.size() + " (адрес " + id + ")";
                 select(obd, req);
                 int ok = scanLids(obd, id, found, 1000);
                 answers += ok;
@@ -83,6 +86,7 @@ public final class ToyotaScanner {
             AppLog.logError("опрос Toyota", e);
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
         } finally {
+            Progress.outer = null;
             obd.logTraffic = prevLog;
             try {
                 obd.send("ATFCSM 0", 500);
@@ -114,7 +118,7 @@ public final class ToyotaScanner {
         int ok = 0;
         String fmt = width == 1 ? "%02X%02X" : "%02X%04X";
         for (int n = from; n <= to; n++) {
-            Progress.set(String.format(Locale.ROOT, "Читаю блок %s, чтение %02X", id, sid), n - from + 1, to - from + 1);
+            Progress.set(String.format(Locale.ROOT, "запросы %02X", sid), n - from + 1, to - from + 1);
             List<Integer> r = EcuScanner.udsRequest(obd, String.format(Locale.ROOT, fmt, sid, n), timeout);
             if (n == from) {
                 AppLog.log(String.format(Locale.ROOT, "Toyota %s: первый ответ на службу %02X — %s",
@@ -240,6 +244,7 @@ public final class ToyotaScanner {
 
             // 1. Двигатель на своём протоколе
             if (proto.equals("3")) {
+                Progress.outer = "Двигатель (ISO 9141), затем поиск по адресам: проходы 2–4";
                 obd.send("ATST 32", 1000); // ~200 мс ожидания ответа
                 obd.send("ATSH 68 6A F0", 1500);
                 obd.send("ATWM 68 6A F0 01 00", 1500);
@@ -267,6 +272,7 @@ public final class ToyotaScanner {
             AppLog.logError("опрос K-line", e);
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
         } finally {
+            Progress.outer = null;
             obd.logTraffic = prevLog;
             try {
                 obd.send("ATST 32", 1000);
@@ -292,7 +298,8 @@ public final class ToyotaScanner {
         List<Integer> responders = new ArrayList<>();
         AppLog.log("K-line: проход " + pass + " — " + how);
         for (int tt = 0x01; tt <= 0xEF; tt++) {
-            Progress.set("Проход " + pass + " из 4: ищу блоки (" + how + ")", tt, 0xEF);
+            Progress.outer = "Проход " + pass + " из 4: поиск блоков (" + how + ")";
+            Progress.set("адрес " + String.format(Locale.ROOT, "%02X", tt), tt, 0xEF);
             if (klineSelect(obd, tt, tester, toyota9600)) {
                 responders.add(tt);
                 AppLog.log(String.format(Locale.ROOT, "K-line: проход %d, блок %02X отвечает", pass, tt));
@@ -310,7 +317,10 @@ public final class ToyotaScanner {
         sb.append("Проход ").append(pass).append(" (").append(how).append("): отвечают ")
                 .append(String.join(", ", ids)).append("\n");
         int answers = 0;
+        int k = 0;
         for (int tt : responders) {
+            Progress.outer = String.format(Locale.ROOT, "Проход %d из 4: чтение найденных блоков — блок %d из %d (адрес %02X)%s",
+                    pass, ++k, responders.size(), tt, pass < 4 ? ", потом следующий проход" : "");
             if (done.contains(tt)) {
                 sb.append(String.format(Locale.ROOT, "  блок %02X: уже прочитан в прошлом проходе%n", tt));
                 continue;
