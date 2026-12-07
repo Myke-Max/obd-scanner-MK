@@ -178,17 +178,42 @@ final class BuyerReport {
         }
     }
 
+    /** 3.10.1: фирма владельца на бланке отчёта (по его просьбе). */
+    static final String COMPANY = "Mykola Kolesnyk Unipessoal Lda";
+    static final int NAVY = 0xFF14254A, ACCENT = 0xFF2F6FED, LIGHT = 0xFFF2F5FA, RULE = 0xFFD5DCE8;
+
+    /** Шапка: машина и номер отчёта. */
+    static final class Head {
+        String car = "", sub = "", vin = "", km = "", date = "", number = "";
+    }
+
+    /** Логотип «MK»: тёмно-синий скруглённый квадрат, белые буквы, синяя полоска снизу. */
+    static void logo(Canvas c, float x, float y, float size) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(NAVY);
+        c.drawRoundRect(new android.graphics.RectF(x, y, x + size, y + size), size * 0.18f, size * 0.18f, p);
+        p.setColor(ACCENT);
+        c.drawRect(x + size * 0.2f, y + size * 0.78f, x + size * 0.8f, y + size * 0.84f, p);
+        p.setColor(Color.WHITE);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(size * 0.46f);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setLetterSpacing(-0.02f);
+        c.drawText("MK", x + size / 2, y + size * 0.64f, p);
+    }
+
     private static final class Pager {
         final PageSink sink;
         Canvas c;
         float y;
         int n;
         boolean open;
-        final String footer;
+        final String number, version;
 
-        Pager(PageSink sink, String footer) {
+        Pager(PageSink sink, String number, String version) {
             this.sink = sink;
-            this.footer = footer;
+            this.number = number;
+            this.version = version;
             next();
         }
 
@@ -197,28 +222,66 @@ final class BuyerReport {
             c = sink.begin(++n);
             open = true;
             y = M;
+            if (n > 1) {   // на следующих страницах — короткая шапка
+                logo(c, M, 22, 20);
+                c.drawText(COMPANY, M + 28, 36, paint(9, NAVY, true));
+                TextPaint r = paint(8.5f, Color.GRAY, false);
+                r.setTextAlign(Paint.Align.RIGHT);
+                c.drawText("Отчёт № " + number, W - M, 36, r);
+                rule(c, 50, RULE, 0.8f);
+                y = 66;
+            }
         }
 
         void finish() {
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setTextSize(8);
-            p.setColor(Color.GRAY);
-            c.drawText(footer + " · стр. " + n, M, H - 20, p);
+            rule(c, H - 34, RULE, 0.8f);
+            TextPaint f = paint(7.5f, Color.GRAY, false);
+            c.drawText(COMPANY + " · Отчёт № " + number, M, H - 22, f);
+            f.setTextAlign(Paint.Align.RIGHT);
+            c.drawText("Стр. " + n + " · OBD Сканер " + version, W - M, H - 22, f);
             sink.end();
             open = false;
         }
 
-        /** Абзац; переносит на новую страницу по строкам. */
+        void need(float h) {
+            if (y + h > H - M - 10) next();
+        }
+
+        /** Абзац в колонке x…x+width; переносит на новую страницу по строкам. */
         void para(String s, TextPaint tp, float gapAfter) {
-            StaticLayout l = new StaticLayout(s, tp, W - 2 * M, Layout.Alignment.ALIGN_NORMAL, 1.1f, 0, false);
+            para(s, tp, M, W - 2 * M, gapAfter);
+        }
+
+        void para(String s, TextPaint tp, float x, float width, float gapAfter) {
+            StaticLayout l = new StaticLayout(s, tp, (int) width, Layout.Alignment.ALIGN_NORMAL, 1.15f, 0, false);
             for (int i = 0; i < l.getLineCount(); i++) {
                 float lh = l.getLineBottom(i) - l.getLineTop(i);
-                if (y + lh > H - M) next();
-                c.drawText(s, l.getLineStart(i), l.getLineEnd(i), M, y - l.getLineTop(i) + l.getLineBaseline(i), tp);
+                need(lh);
+                c.drawText(s, l.getLineStart(i), l.getLineEnd(i), x, y - l.getLineTop(i) + l.getLineBaseline(i), tp);
                 y += lh;
             }
             y += gapAfter;
         }
+
+        float height(String s, TextPaint tp, float width) {
+            return new StaticLayout(s, tp, (int) width, Layout.Alignment.ALIGN_NORMAL, 1.15f, 0, false).getHeight();
+        }
+
+        void section(String title) {
+            need(40);
+            y += 10;
+            c.drawText(title.toUpperCase(java.util.Locale.ROOT), M, y + 10, paint(9.5f, ACCENT, true));
+            y += 16;
+            rule(c, y, ACCENT, 1.2f);
+            y += 8;
+        }
+    }
+
+    private static void rule(Canvas c, float y, int color, float w) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(color);
+        p.setStrokeWidth(w);
+        c.drawLine(M, y, W - M, y, p);
     }
 
     private static TextPaint paint(float size, int color, boolean bold) {
@@ -233,32 +296,110 @@ final class BuyerReport {
         return state == OK ? 0xFF1B8A3A : state == WARN ? 0xFFD07A00 : state == BAD ? 0xFFC62828 : 0xFF777777;
     }
 
-    static void render(PageSink sink, String car, String meta, List<Line> lines, String details, String footer) {
-        Pager pg = new Pager(sink, footer);
-        pg.para("Отчёт о проверке машины", paint(20, Color.BLACK, true), 4);
-        pg.para(car, paint(14, Color.BLACK, true), 2);
-        pg.para(meta, paint(10, Color.DKGRAY, false), 12);
-        String v = verdict(lines);
-        pg.para(v, paint(14, v.startsWith("✓") ? color(OK) : v.startsWith("⚠") ? color(WARN) : color(BAD), true), 10);
-        for (Line l : lines) {
-            pg.para(mark(l.state) + "  " + l.title, paint(11.5f, color(l.state), true), 1);
-            pg.para(l.text, paint(10, Color.DKGRAY, false), 6);
+    static String stateWord(int state) {
+        return state == OK ? "В НОРМЕ" : state == WARN ? "ВНИМАНИЕ" : state == BAD ? "НЕИСПРАВНОСТЬ" : "НЕ ПРОВЕРЯЛОСЬ";
+    }
+
+    static void render(PageSink sink, Head h, List<Line> lines, String details, String version) {
+        Pager pg = new Pager(sink, h.number, version);
+        Canvas c = pg.c;
+        // шапка бланка
+        logo(c, M, M, 54);
+        c.drawText(COMPANY, M + 66, M + 22, paint(15, NAVY, true));
+        c.drawText("Отчёт о компьютерной диагностике автомобиля", M + 66, M + 40, paint(10, Color.DKGRAY, false));
+        TextPaint rb = paint(10, NAVY, true);
+        rb.setTextAlign(Paint.Align.RIGHT);
+        TextPaint rs = paint(8.5f, Color.GRAY, false);
+        rs.setTextAlign(Paint.Align.RIGHT);
+        c.drawText("№ " + h.number, W - M, M + 14, rb);
+        c.drawText(h.date, W - M, M + 28, rs);
+        pg.y = M + 66;
+        rule(c, pg.y, NAVY, 2f);
+        pg.y += 14;
+
+        // автомобиль — таблица
+        pg.section("Автомобиль");
+        String[][] car = {{"Марка и модель", h.car}, {"Данные", h.sub}, {"VIN", h.vin}, {"Пробег", h.km}, {"Дата проверки", h.date}};
+        TextPaint k = paint(9.5f, Color.GRAY, false), v = paint(10, Color.BLACK, true);
+        for (String[] r : car) {
+            if (r[1] == null || r[1].isEmpty()) continue;
+            float rh = Math.max(16, pg.height(r[1], v, W - 2 * M - 130) + 6);
+            pg.need(rh);
+            c = pg.c;
+            c.drawText(r[0], M + 6, pg.y + 12, k);
+            float y0 = pg.y;
+            pg.y += 1;
+            pg.para(r[1], v, M + 130, W - 2 * M - 130, 0);
+            pg.y = Math.max(pg.y, y0 + rh);
+            rule(pg.c, pg.y, RULE, 0.5f);
         }
-        pg.y += 8;
-        pg.para("Подробно", paint(14, Color.BLACK, true), 6);
-        TextPaint mono = paint(8.5f, Color.BLACK, false);
+
+        // итог — рамка с цветной полосой
+        pg.section("Заключение");
+        String verdict = verdict(lines);
+        int vc = verdict.startsWith("✓") ? color(OK) : verdict.startsWith("⚠") ? color(WARN) : color(BAD);
+        TextPaint vp = paint(12.5f, vc, true);
+        float vh = pg.height(verdict, vp, W - 2 * M - 28) + 18;
+        pg.need(vh);
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setColor(LIGHT);
+        pg.c.drawRect(M, pg.y, W - M, pg.y + vh, bg);
+        bg.setColor(vc);
+        pg.c.drawRect(M, pg.y, M + 5, pg.y + vh, bg);
+        float yv = pg.y;
+        pg.y += 9;
+        pg.para(verdict, vp, M + 18, W - 2 * M - 28, 0);
+        pg.y = yv + vh + 4;
+
+        // результаты по проверкам — таблица
+        pg.section("Результаты проверок");
+        float colState = W - M - 92;
+        for (Line l : lines) {
+            TextPaint t = paint(10.5f, Color.BLACK, true), d = paint(9.5f, Color.DKGRAY, false);
+            float rh = pg.height(l.title, t, colState - M - 16) + pg.height(l.text, d, colState - M - 16) + 12;
+            pg.need(rh);
+            float y0 = pg.y;
+            Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dot.setColor(color(l.state));
+            pg.c.drawCircle(M + 5, y0 + 10, 3.5f, dot);
+            TextPaint st = paint(8, color(l.state), true);
+            st.setTextAlign(Paint.Align.RIGHT);
+            pg.c.drawText(stateWord(l.state), W - M - 4, y0 + 13, st);
+            pg.y += 3;
+            pg.para(l.title, t, M + 16, colState - M - 16, 1);
+            pg.para(l.text, d, M + 16, colState - M - 16, 0);
+            pg.y = Math.max(pg.y, y0 + rh);
+            rule(pg.c, pg.y - 3, RULE, 0.5f);
+        }
+
+        // подробные данные
+        pg.section("Подробные данные");
+        TextPaint mono = paint(8, 0xFF222222, false);
         mono.setTypeface(Typeface.MONOSPACE);
         for (String part : details.split("\n")) pg.para(part.isEmpty() ? " " : part, mono, 0);
-        pg.y += 10;
-        pg.para("Приложение только читает данные машины. Итог — по данным OBD; осмотр мастером он не заменяет.",
-                paint(8.5f, Color.GRAY, false), 0);
+
+        // подписи
+        pg.need(90);
+        pg.y += 30;
+        TextPaint sg = paint(9, Color.DKGRAY, false);
+        Paint ln = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ln.setColor(Color.GRAY);
+        ln.setStrokeWidth(0.7f);
+        float half = (W - 2 * M) / 2f;
+        pg.c.drawLine(M, pg.y, M + half - 20, pg.y, ln);
+        pg.c.drawLine(M + half + 20, pg.y, W - M, pg.y, ln);
+        pg.c.drawText("Диагност (имя, подпись)", M, pg.y + 12, sg);
+        pg.c.drawText("Клиент (имя, подпись)", M + half + 20, pg.y + 12, sg);
+        pg.y += 30;
+        pg.para("Отчёт составлен по данным электронных блоков автомобиля, прочитанным через разъём OBD; в автомобиль ничего не записывалось. "
+                + "Заключение отражает состояние на момент проверки и не заменяет осмотр механиком.", paint(7.5f, Color.GRAY, false), 0);
         pg.finish();
     }
 
-    static void writePdf(File out, String car, String meta, List<Line> lines, String details, String footer) throws IOException {
+    static void writePdf(File out, Head h, List<Line> lines, String details, String version) throws IOException {
         PdfSink sink = new PdfSink();
         try {
-            render(sink, car, meta, lines, details, footer);
+            render(sink, h, lines, details, version);
             try (FileOutputStream fo = new FileOutputStream(out)) {
                 sink.doc.writeTo(fo);
             }

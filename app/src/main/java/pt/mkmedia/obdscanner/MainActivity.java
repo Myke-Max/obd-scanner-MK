@@ -2174,16 +2174,25 @@ public class MainActivity extends Activity {
         if (pdf != null) shareFile(pdf, "application/pdf", "Отчёт о проверке машины");
     }
 
-    /** Заголовок отчёта: {машина, дата · VIN · пробег}. */
-    String[] buyerHead() {
+    /** Шапка PDF-отчёта: машина, VIN, пробег, дата, номер отчёта. */
+    BuyerReport.Head buyerHead() {
         Garage.Car car = car();
-        String title = demoMode ? "Демо-машина (" + DEMO_MAKE + " " + DEMO_MODEL + ")" : car != null ? car.title() : "Машина";
-        String date = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(new Date());
-        StringBuilder meta = new StringBuilder(date);
-        if (car != null && !demoMode && !car.subtitle().isEmpty()) meta.append(" · ").append(car.subtitle());
-        if (!lastVin.isEmpty() && (car == null || demoMode || !car.subtitle().contains(lastVin))) meta.append(" · VIN ").append(lastVin);
-        if (EcuScanner.lastClusterKm > 0) meta.append(" · пробег на приборке ").append(ServicePlan.fmt(EcuScanner.lastClusterKm)).append(" км");
-        return new String[]{title, meta.toString()};
+        BuyerReport.Head h = new BuyerReport.Head();
+        Date now = new Date();
+        h.car = demoMode ? "Демо-машина (" + DEMO_MAKE + " " + DEMO_MODEL + ", эмулятор)" : car != null ? car.title() : "Не указана";
+        if (car != null && !demoMode) {
+            StringBuilder sb = new StringBuilder();
+            if (car.year > 0) sb.append(car.year).append(" г.");
+            if (!car.fuel.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(car.fuel);
+            if (car.engineL > 0) sb.append(sb.length() > 0 ? " · " : "").append(String.format(Locale.ROOT, "%.1f л", car.engineL));
+            h.sub = sb.toString();
+        }
+        h.vin = !lastVin.isEmpty() ? lastVin : car != null && !demoMode ? car.vin : "";
+        if (EcuScanner.lastClusterKm > 0) h.km = ServicePlan.fmt(EcuScanner.lastClusterKm) + " км (приборная панель)";
+        else if (mileage != null && mileage.maxCurrent() > 0) h.km = ServicePlan.fmt(Math.round(mileage.maxCurrent())) + " км (по блокам)";
+        h.date = new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(now);
+        h.number = "MK-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(now);
+        return h;
     }
 
     /** Собрать PDF в папку cache/reports; null — не получилось (причина в журнале). */
@@ -2191,10 +2200,10 @@ public class MainActivity extends Activity {
         try {
             java.io.File dir = new java.io.File(getCacheDir(), "reports");
             if (!dir.exists() && !dir.mkdirs()) throw new IOException("папка не создалась: " + dir);
-            String[] head = buyerHead();
+            BuyerReport.Head head = buyerHead();
             List<BuyerReport.Line> lines = BuyerReport.summary(buyerInput());
-            java.io.File f = new java.io.File(dir, "otchet_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.ROOT).format(new Date()) + ".pdf");
-            BuyerReport.writePdf(f, head[0], head[1], lines, buildReportText(), "OBD Сканер " + BuildConfig.VERSION_NAME);
+            java.io.File f = new java.io.File(dir, head.number + ".pdf");
+            BuyerReport.writePdf(f, head, lines, buildReportText(), BuildConfig.VERSION_NAME);
             AppLog.log("PDF-отчёт: " + f.getName() + ", " + f.length() + " байт");
             return f;
         } catch (Exception e) {

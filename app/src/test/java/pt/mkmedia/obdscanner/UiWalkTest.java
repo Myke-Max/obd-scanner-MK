@@ -311,11 +311,11 @@ public class UiWalkTest {
         assertTrue(t, t.contains("через 1 000 км"));
         back();
         // 3.10: отчёт для покупки — страницы рисуются картинками (PDF в среде тестов не создаётся, на телефоне — тот же рисунок в PDF)
-        String[] head = (String[]) call("buyerHead");
+        BuyerReport.Head head = (BuyerReport.Head) call("buyerHead");
         BuyerReport.Input bin = (BuyerReport.Input) call("buyerInput");
         java.util.List<BuyerReport.Line> bl = BuyerReport.summary(bin);
         BuyerReport.BitmapSink bs = new BuyerReport.BitmapSink();
-        BuyerReport.render(bs, head[0], head[1], bl, (String) call("buildReportText"), "OBD Сканер тест");
+        BuyerReport.render(bs, head, bl, (String) call("buildReportText"), "тест");
         assertTrue("нет страниц отчёта", !bs.pages.isEmpty());
         System.out.println("ИТОГ ОТЧЁТА:\n" + BuyerReport.text(bl));
         for (int i = 0; i < Math.min(3, bs.pages.size()); i++) shotBitmap(String.format("%02d_buyer_pdf_page%d", n++, i + 1), bs.pages.get(i));
