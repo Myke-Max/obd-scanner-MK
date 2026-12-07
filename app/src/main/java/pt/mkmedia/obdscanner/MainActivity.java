@@ -843,8 +843,7 @@ public class MainActivity extends Activity {
             String vin = ObdParser.parseVin(obd.send("0902", 6000));
             if (VehicleCatalog.validVin(vin)) lastVin = vin;
         }
-        String vin = lastVin;
-        if (!vin.isEmpty()) sb.append("VIN: ").append(vin).append("\n");
+        String vin = lastVin;   // VIN в отчёте — в шапке (buildReportText)
         boolean mil = false;
         List<Integer> st = ObdParser.findData(obd.send("0101", 4000), 1, 0x01);
         if (st != null && !st.isEmpty()) {
@@ -941,6 +940,10 @@ public class MainActivity extends Activity {
         }
         List<Integer> res = new ArrayList<>();
         for (int p : out) if (Pids.get(p) != null && (supportedPids == null || supportedPids.contains(p))) res.add(p);
+        // 3.5: по группам (Двигатель, Топливо и воздух, Температуры…) — иначе заголовки групп повторялись
+        List<String> groups = new ArrayList<>();
+        for (Pids.Pid p : Pids.ALL.values()) if (!groups.contains(p.group)) groups.add(p.group);
+        res.sort((x, y) -> groups.indexOf(Pids.get(x).group) - groups.indexOf(Pids.get(y).group));
         return res;
     }
 
@@ -1462,6 +1465,11 @@ public class MainActivity extends Activity {
 
     private void modelPickScreen() {
         LinearLayout c = page("Модель в базе", null, null);
+        if (demoMode) {
+            c.addView(emptyCard("🧪", "Демо-машина: " + ModelData.titleOf(DEMO_FILE),
+                    "У демо-машины модель в базе своя, её не меняют. Для своей машины выберите её в гараже и подключите адаптер.", null, null));
+            return;
+        }
         Garage.Car car = car();
         if (car == null) {
             c.addView(emptyCard("🚗", "Сначала выберите машину", "Модель в базе привязывается к машине в гараже.",
@@ -1980,7 +1988,7 @@ public class MainActivity extends Activity {
         if (obd != null && !obd.can) {
             LinearLayout e = ui.card();
             e.addView(ui.text("У этой машины старая шина K-line", 16f, Ui.TEXT, true));
-            e.addView(ui.text("Опрос всех блоков по CAN ей не подходит. Ошибки двигателя — в «Ошибки», остальные блоки и пробег — в «Блоки и пробег».", 13.5f, Ui.TEXT2, false));
+            e.addView(ui.text("Опрос всех блоков по CAN ей не подходит. Ошибки двигателя — в «Ошибки двигателя», остальные блоки и пробег — в «Глубокий поиск пробега».", 13.5f, Ui.TEXT2, false));
             c.addView(e);
             return;
         }
@@ -2093,8 +2101,7 @@ public class MainActivity extends Activity {
 
     private void serviceScreen() {
         LinearLayout c = page("Сервис", null, null);
-        Garage.Car car = Garage.current(this);
-        String make = car != null ? car.make : "";
+        String make = carMake();
         c.addView(ui.listRow("🛢", Ui.ORANGE, "Сброс сервиса (масло / ТО)", make.isEmpty() ? "Выберите машину в гараже — покажу порядок для марки" : "Порядок для " + make,
                 () -> showText("Сброс сервиса" + (make.isEmpty() ? "" : " — " + make), ServiceGuide.serviceReset(make)
                         + "\n\nПочему не через разъём: команды электронного сброса у каждой марки свои и не публикуются. "
@@ -2403,7 +2410,7 @@ public class MainActivity extends Activity {
         c.addView(ui.listRow("✈️", Ui.CYAN, "Telegram", ExtraStore.token(this).isEmpty() ? "Не настроен" : "Настроен"
                 + (ExtraStore.autoSend(this) ? " · отправка после каждой проверки" : ""), this::telegramDialog));
         c.addView(ui.listRow("✏️", Ui.ORANGE, "Заметка к машине", lastVin.isEmpty() ? "Нужен VIN — подключитесь к машине" : lastVin, this::editNote));
-        c.addView(ui.listRow("🔧", Ui.ORANGE, "Поправить пробег в отчёте", "После «Блоки и пробег»", this::editKm));
+        c.addView(ui.listRow("🔧", Ui.ORANGE, "Поправить пробег в отчёте", "После «Глубокий поиск пробега»", this::editKm));
         c.addView(ui.listRow("📁", Ui.TEXT2, "Отправить журнал", "Если что-то не работает — пришлите его", this::shareLog));
         c.addView(ui.listRow("🚗", Ui.PRIMARY, "Гараж", "Машины и выбор текущей", () -> go(this::garageScreen)));
         if (connected) {
@@ -2462,7 +2469,7 @@ public class MainActivity extends Activity {
         }
         final long raw = EcuScanner.lastClusterKm;
         if (raw <= 0) {
-            toast("Сначала запустите «Блоки и пробег» — нужно прочитать пробег с приборки.");
+            toast("Сначала запустите «Глубокий поиск пробега» — нужно прочитать пробег с приборки.");
             return;
         }
         long off = ExtraStore.kmOffset(this, lastVin);

@@ -13,7 +13,7 @@ import java.util.Random;
  * двигателя, ABS, подушек и приборки. В машину ничего не пишется — это просто программа.
  */
 final class SimObd extends ObdConnection {
-    static final String VIN = "JTDKB20U793123456";
+    static final String VIN = "JTDKB20U7L3123456";   // 10-й знак L — 2020 год, как у демо-модели
     static volatile int delayMs = 25;
     /** 3.5: модель из базы OBDb, по которой демо-машина отвечает на команды марки (null — только стандарт). */
     static volatile String modelFile = null;
@@ -174,7 +174,7 @@ final class SimObd extends ObdConnection {
         if (m != null) return m;
         String sy = synthetic(c);
         if (sy != null) return sy;
-        if (headers && c.equals("0100")) return "7E806" + "4100" + pidData(0x00, false);   // «Блоки и пробег»: кто ответил
+        if (headers && c.equals("0100")) return "7E806" + "4100" + pidData(0x00, false);   // «Глубокий поиск пробега»: кто ответил
         if (c.length() == 4 && c.startsWith("01") && !header.equals("7DF") && !header.equals("7E0")) return "NO DATA";  // по стандарту отвечает двигатель
         if (c.length() == 4 && c.startsWith("01")) {
             int pid = Integer.parseInt(c.substring(2), 16);
@@ -193,7 +193,7 @@ final class SimObd extends ObdConnection {
             case "07": return dtcs(0x07);
             case "0A": return dtcs(0x0A);
             case "04": cleared = true; return "44";
-            case "0902": return "014\r0:4902014A5444\r1:4B423230553739\r2:33313233343536";
+            case "0902": return "014\r0:4902014A5444\r1:4B42323055374C\r2:33313233343536";
             case "0904": return "4904" + "01" + ascii("DEMO-CAL-0001");
             case "0906": return "4906" + "01" + "A1B2C3D4";
             case "090A": return "490A" + "01" + ascii("ECM-EngineControl");
