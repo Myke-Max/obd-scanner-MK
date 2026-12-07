@@ -132,18 +132,23 @@ final class ServiceGuide {
                 // ответ (CAN): 46 MID [TID, единицы, значение(2), мин(2), макс(2)] MID [TID…] … — запись 9 байт с MID
                 for (int i = 0; i + 7 < r.size(); i += 9) {
                     int tid = r.get(i);
+                    int uasId = r.get(i + 1);
                     int val = (r.get(i + 2) << 8) | r.get(i + 3);
                     int min = (r.get(i + 4) << 8) | r.get(i + 5);
                     int max = (r.get(i + 6) << 8) | r.get(i + 7);
-                    boolean signed = r.get(i + 1) >= 0x80;
+                    boolean signed = uasId >= 0x80;
                     if (signed) {
                         val = (short) val;
                         min = (short) min;
                         max = (short) max;
                     }
                     boolean pass = val >= min && val <= max;
-                    Test t = new Test(midName(mid) + String.format(Locale.ROOT, " · тест %02X", tid), pass,
-                            "значение " + val + ", допуск " + min + "…" + max);
+                    // 3.9: в единицах по таблице SAE J1979 (UASID); неизвестный номер — «сырые» числа, как раньше
+                    Mode06Units.Uas u = Mode06Units.get(uasId);
+                    String detail = u == null ? "значение " + val + ", допуск " + min + "…" + max
+                            : "значение " + Mode06Units.format(u, u.apply(val)) + ", допуск " + Mode06Units.format(u, u.apply(min))
+                            + " … " + Mode06Units.format(u, u.apply(max));
+                    Test t = new Test(midName(mid) + String.format(Locale.ROOT, " · тест %02X", tid), pass, detail);
                     t.mid = mid;
                     t.tid = tid;
                     t.value = val;

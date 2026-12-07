@@ -2693,7 +2693,7 @@ public class MainActivity extends Activity {
                 } else {
                     set.accept("mod", new String[]{"◐", "run", "ищу блоки…"});
                     boolean vag = EcuScanner.maybeVag(lastVin) || Odometer.isVag(carMake());
-                    modules = AllModules.scan(obd, vag);
+                    modules = AllModules.scan(obd, vag, carMake(), carModel());
                     int f = 0;
                     for (AllModules.Module m : modules) f += m.faults.size();
                     if (f > 0) warns++;
@@ -2812,7 +2812,7 @@ public class MainActivity extends Activity {
                     Progress.listener = t -> onScreen(s, () -> pt.setText(t));
                     List<AllModules.Module> res;
                     try {
-                        res = AllModules.scan(obd, vag);
+                        res = AllModules.scan(obd, vag, carMake(), carModel());
                     } finally {
                         Progress.listener = null;
                     }

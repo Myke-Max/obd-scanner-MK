@@ -59,6 +59,29 @@ final class Capability {
         else codes.add(1, "Кодов марки " + (make.isEmpty() ? "" : make + " ") + "в базах нет — у таких кодов будет только общее описание");
         out.add(codes);
 
+        if (DdtProjects.group(make) != null) {
+            Section ddt = new Section("Блоки марки (база DDT4All)");
+            List<DdtProjects.Project> ps = DdtProjects.match(make, model);
+            List<DdtProjects.Ecu> ecus = DdtProjects.ecusFor(make, model);
+            if (!ps.isEmpty()) {
+                List<String> names = new ArrayList<>();
+                for (DdtProjects.Project p : ps) names.add(p.name);
+                ddt.add(2, "Модели в базе: " + String.join(", ", names));
+            } else if (!ecus.isEmpty()) {
+                ddt.add(1, "Модели «" + model + "» в базе нет — поиск блоков возьмёт общие адреса " + make);
+            }
+            if (!ecus.isEmpty()) {
+                Set<String> nm = new LinkedHashSet<>();
+                for (DdtProjects.Ecu e : ecus) nm.add(e.shortName);
+                ddt.add(2, "«Все блоки» проверит " + ecus.size() + " адресов этой марки по названиям: "
+                        + String.join(", ", new ArrayList<>(nm).subList(0, Math.min(12, nm.size()))) + (nm.size() > 12 ? " и др." : ""));
+                ddt.add(0, "Функции блоков (кодирование, адаптации) в открытой базе DDT4All нет — только адреса и названия");
+            } else {
+                ddt.add(1, "Модели «" + model + "» в базе нет");
+            }
+            out.add(ddt);
+        }
+
         Section mdl = new Section("Данные модели (база OBDb)");
         String file = ModelData.bestMatch(make, model);
         if (file == null) {

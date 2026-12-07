@@ -41,6 +41,14 @@ public class CapabilityTest {
     }
 
     @Test
+    public void renaultGroupBlocks() {
+        String t = text("Dacia", "Duster", 2018, "Дизель", 1.5);
+        assertTrue(t, t.contains("БЛОКИ МАРКИ (БАЗА DDT4ALL)"));
+        assertTrue(t, t.contains("Dacia Duster"));
+        assertTrue(t, t.contains("адресов этой марки"));
+    }
+
+    @Test
     public void electric() {
         String t = text("Tesla", "Model 3", 2021, "Электро", 0);
         assertTrue(t, t.contains("✗ У электромобиля нет двигателя"));

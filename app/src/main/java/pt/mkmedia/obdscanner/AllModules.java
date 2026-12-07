@@ -27,6 +27,8 @@ final class AllModules {
     static final class Module {
         final int tx, rx;
         String name = "";
+        /** 3.9: название из базы DDT4All (Renault, Dacia, Nissan…). */
+        String ddtName = "";
         boolean kwp;
         boolean refused;
         final List<Fault> faults = new ArrayList<>();
@@ -41,7 +43,7 @@ final class AllModules {
         }
 
         String title() {
-            String known = knownName(tx, rx);
+            String known = !ddtName.isEmpty() ? ddtName : knownName(tx, rx);
             if (!name.isEmpty()) return name + (known.isEmpty() ? "" : " (" + known + ")");
             return known.isEmpty() ? "Блок " + id() : known;
         }
@@ -94,6 +96,11 @@ final class AllModules {
 
     /** Найти блоки и прочитать их ошибки. Только чтение. */
     static List<Module> scan(ObdConnection obd, boolean vag) throws IOException {
+        return scan(obd, vag, "", "");
+    }
+
+    /** 3.9: make/model — для адресов блоков Renault-Nissan-Dacia-Lada из DDT4All. */
+    static List<Module> scan(ObdConnection obd, boolean vag, String make, String model) throws IOException {
         DtcDatabase.preload();   // описания кодов — заранее, не в главном потоке
         List<int[]> pairs = new ArrayList<>();
         for (int tx = 0x700; tx <= 0x7F7; tx++) {
@@ -103,6 +110,11 @@ final class AllModules {
         if (vag) {
             for (int tx : new int[]{0x713, 0x70E, 0x715, 0x712, 0x714, 0x710}) pairs.add(new int[]{tx, tx + 0x6A});
         }
+        List<DdtProjects.Ecu> ddt = DdtProjects.ecusFor(make, model);
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (int[] p : pairs) have.add(p[0] + ":" + p[1]);
+        for (DdtProjects.Ecu e : ddt) if (have.add(e.tx + ":" + e.rx)) pairs.add(new int[]{e.tx, e.rx});
+        if (!ddt.isEmpty()) AppLog.log("Все блоки: + адреса DDT4All для " + make + " " + model + ": " + ddt.size());
         List<Module> found = new ArrayList<>();
         boolean prevLog = obd.logTraffic;
         AppLog.log("Все блоки: начинаю поиск, адресов " + pairs.size());
@@ -117,6 +129,7 @@ final class AllModules {
                 List<Integer> r = EcuScanner.udsRequest(obd, "3E00", 600);
                 if (r == null) continue;
                 Module m = new Module(p[0], p[1]);
+                m.ddtName = DdtProjects.nameOf(ddt, p[0], p[1]);
                 found.add(m);
                 AppLog.log(String.format(Locale.ROOT, "Все блоки: %03X отвечает (%s)", p[0], hex(r)));
             }
