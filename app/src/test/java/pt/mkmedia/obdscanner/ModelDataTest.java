@@ -158,7 +158,7 @@ public class ModelDataTest {
         assertTrue(Checks.hasHv(m, 2020));
         Checks.Hv hv = Checks.hv(car, m, 2020);
         assertFalse(hv.cells.isEmpty());
-        assertTrue(Checks.hvVerdict(hv), Checks.hvVerdict(hv).startsWith("✓"));
+        assertTrue(Checks.hvVerdict(hv), Checks.hvVerdict(hv).startsWith("Разброс ячеек: ") && !Checks.hvVerdict(hv).contains("✓"));
         Map<String, Integer> secs = ModelData.sections(m, 2020);
         assertFalse(secs.isEmpty());
         String first = secs.keySet().iterator().next();
