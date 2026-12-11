@@ -47,7 +47,7 @@ public class EngineTestTest {
         List<EngineTest.Finding> f = EngineTest.analyze(data(1, 2, -1, 1, 14.1, 13.9));
         assertEquals(EngineTest.report(f), 0, worst(f));
         find(f, "Смесь в норме");
-        find(f, "Холостой ход ровный");
+        find(f, "Обороты холостого хода");
         find(f, "Зарядка в норме");
     }
 
@@ -64,14 +64,15 @@ public class EngineTestTest {
     public void fuelDeliveryLean() {
         List<EngineTest.Finding> f = EngineTest.analyze(data(8, 15, 7, 16, 14.1, 13.9));
         EngineTest.Finding x = find(f, "Бедная смесь (банк 1)");
-        assertEquals(2, x.level);
+        assertEquals(1, x.level);   // 3.12: +23 % — вне нормы ±10 %, но ниже обычного порога ошибки ±25 %
         assertTrue(x.detail.contains("давление топлива"));
     }
 
     @Test
     public void richMixture() {
         List<EngineTest.Finding> f = EngineTest.analyze(data(-8, -14, -7, -14, 14.1, 13.9));
-        assertEquals(2, find(f, "Богатая смесь").level);
+        assertEquals(1, find(f, "Богатая смесь").level);   // 3.12: −22 % — ниже порога ошибки ±25 %
+        assertEquals(2, find(EngineTest.analyze(data(-12, -16, -7, -14, 14.1, 13.9)), "Богатая смесь").level);   // −28 %
     }
 
     @Test
@@ -134,7 +135,9 @@ public class EngineTestTest {
         }
         d.phase.get(EngineTest.REV).get(0x03).clear();
         List<EngineTest.Finding> f = EngineTest.analyze(d);
-        assertEquals(1, find(f, "Обороты холостого хода плавают").level);
+        EngineTest.Finding idle = find(f, "Обороты холостого хода: 600–900");   // 3.12: без своего порога — цифры и коды P0505–P0507
+        assertEquals(0, idle.level);
+        assertTrue(idle.detail.contains("P0505"));
         assertEquals(2, find(f, "Блок не регулирует смесь").level);
     }
 
@@ -145,7 +148,12 @@ public class EngineTestTest {
         d.misfires.put(2, 37);
         d.misfires.put(3, 1);
         d.misfires.put(4, 0);
-        EngineTest.Finding x = find(EngineTest.analyze(d), "Пропуски зажигания, больше всего в цилиндре 2");
+        // 3.12: оценка — по допуску самого блока (режим 06)
+        EngineTest.Finding ok = find(EngineTest.analyze(d), "Пропуски зажигания в допуске блока");
+        assertEquals(0, ok.level);
+        assertTrue(ok.detail.contains("больше всего — цилиндр 2"));
+        d.misfireFail.add(2);
+        EngineTest.Finding x = find(EngineTest.analyze(d), "Пропуски зажигания вне допуска блока: цилиндр 2");
         assertEquals(1, x.level);
     }
 
@@ -169,8 +177,10 @@ public class EngineTestTest {
     public void airFlowNorm() {
         EngineTest.Data d = data(0, 1, 0, 1, 14.1, 13.9);
         for (int k = 0; k < 10; k++) d.add(EngineTest.IDLE, 0x10, 0.8);   // 0,8 г/с на 2,0 л — мало
-        assertEquals(1, find(EngineTest.analyze(d, 2.0), "Расход воздуха на холостом мал").level);
-        assertEquals(0, find(EngineTest.analyze(d, 1.0), "Расход воздуха на холостом в норме").level);
+        // 3.12: без оценки — правило «1–2 г/с на литр» источники называют грубой прикидкой
+        EngineTest.Finding m = find(EngineTest.analyze(d, 2.0), "Расход воздуха на холостом: 0.8 г/с (0.4 г/с на литр)");
+        assertEquals(0, m.level);
+        assertTrue(m.detail.contains("ориентиром"));
         for (EngineTest.Finding x : EngineTest.analyze(d, 0)) assertTrue(!x.title.startsWith("Расход воздуха"));   // объём не указан
     }
 
@@ -181,7 +191,8 @@ public class EngineTestTest {
         assertEquals(0, EngineTest.compare(prev, same, "01.12.2026").level);
         java.util.Map<String, Double> drift = EngineTest.summary(data(4, 8, 1, 2, 13.4, 13.0));
         EngineTest.Finding f = EngineTest.compare(prev, drift, "01.12.2026");
-        assertEquals(1, f.level);
+        assertEquals(0, f.level);   // 3.12: только «было → стало», без своего порога
+        assertEquals("С прошлого теста (01.12.2026)", f.title);
         assertTrue(f.detail, f.detail.contains("смесь на холостом: +3.0 % → +12.0 %"));
         assertTrue(EngineTest.compare(null, drift, "") == null);
     }
@@ -205,6 +216,6 @@ public class EngineTestTest {
         find(f, "Бедная смесь на холостом");
         find(f, "Катализатор работает");
         find(f, "Зарядка в норме");
-        find(f, "Холостой ход ровный");
+        find(f, "Обороты холостого хода");
     }
 }

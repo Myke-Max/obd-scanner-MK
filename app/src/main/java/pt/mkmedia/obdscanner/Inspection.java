@@ -43,7 +43,7 @@ final class Inspection {
             List<String> notReady = notReady(rd);
             if (notReady.size() > allowed) {
                 r.state = Math.min(r.state, RISK);
-                r.reasons.add("Не завершено самопроверок: " + notReady.size() + " (обычно допускается " + allowed + ") — "
+                r.reasons.add("Не завершено самопроверок: " + notReady.size() + " (по правилу EPA 40 CFR 85.2207 допускается " + allowed + ") — "
                         + String.join(", ", notReady));
             } else if (!notReady.isEmpty()) {
                 r.reasons.add("Не завершено: " + String.join(", ", notReady) + " — в пределах допуска (" + allowed + ")");

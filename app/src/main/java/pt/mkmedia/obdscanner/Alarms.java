@@ -16,7 +16,9 @@ final class Alarms {
 
     static final class Settings {
         boolean on = true, mil = true;
-        double coolantMax = 110, voltMin = 12.8;
+        // 3.12: по умолчанию — 110 °C (норма около 90–105 °C, выше 105–110 — тревожно: engineerfix, ALLDATA) и 12,6 В
+        // (ниже заряженного аккумулятора в покое — генератор не заряжает); оба порога владелец меняет сам
+        double coolantMax = 110, voltMin = 12.6;
     }
 
     static Settings load(Context c) {
@@ -25,7 +27,7 @@ final class Alarms {
         s.on = p.getBoolean("alarm_on", true);
         s.mil = p.getBoolean("alarm_mil", true);
         s.coolantMax = p.getFloat("alarm_coolant", 110f);
-        s.voltMin = p.getFloat("alarm_volt", 12.8f);
+        s.voltMin = p.getFloat("alarm_volt", 12.6f);
         return s;
     }
 

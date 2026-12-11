@@ -2016,14 +2016,14 @@ public class MainActivity extends Activity {
             refresh();
         }));
         c.addView(ui.listRow("🌡", Ui.RED, "Перегрев", String.format(Locale.ROOT, "Охлаждающая жидкость от %.0f °C", a.coolantMax), () ->
-                askNumber("Порог перегрева, °C (обычно 105–115)", Math.round(a.coolantMax), v -> {
+                askNumber("Порог перегрева, °C (обычная рабочая температура — около 90–105)", Math.round(a.coolantMax), v -> {
                     if (v < 90 || v > 130) { toast("Введите от 90 до 130"); return; }
                     a.coolantMax = v;
                     Alarms.save(this, a);
                     refresh();
                 })));
         c.addView(ui.listRow("🔋", Ui.ORANGE, "Слабая зарядка", String.format(Locale.ROOT, "Ниже %.1f В при работающем двигателе", a.voltMin), () ->
-                askNumber("Порог зарядки, десятые доли вольта (128 = 12,8 В)", Math.round(a.voltMin * 10), v -> {
+                askNumber("Порог зарядки, десятые доли вольта (126 = 12,6 В; норма при работе 13,5–14,8 В)", Math.round(a.voltMin * 10), v -> {
                     if (v < 115 || v > 136) { toast("Введите от 115 до 136"); return; }
                     a.voltMin = v / 10.0;
                     Alarms.save(this, a);
@@ -3466,8 +3466,9 @@ public class MainActivity extends Activity {
         c.addView(res, ui.matchTop(12));
         final boolean[] crank = {false};
         c.addView(ui.button("▶  Проверить пуск", Ui.GREEN, true, () -> crank[0] = true), ui.matchTop(12));
-        TextView norms = ui.text("Нормы: двигатель заглушен — 12,4–12,8 В; при пуске — не ниже 9,6–10 В; прокрутка тёплого двигателя — до 2 с; двигатель работает — 13,6–14,8 В (генератор заряжает). "
-                + "Время прокрутки — по напряжению: от просадки до начала зарядки, точность зависит от скорости адаптера.", 12f, Ui.TEXT2, false);
+        TextView norms = ui.text("Нормы: двигатель заглушен — 12,6–12,8 В полный заряд, около 12,4 В — примерно 75 %, 12,2 В и ниже — разряжен "
+                + "(Kwik Fit, Renogy); при пуске — не ниже 9,6 В (нагрузочный тест BCI при +21 °C, на морозе ниже); двигатель работает — 13,5–14,8 В. "
+                + "Время прокрутки показывается без оценки: от просадки до начала зарядки, точность зависит от скорости адаптера.", 12f, Ui.TEXT2, false);
         norms.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(norms);
         liveRunning = true;
@@ -3476,8 +3477,11 @@ public class MainActivity extends Activity {
                 while (liveRunning && screen == s && obd != null) {
                     double v = readVolt();
                     String txt = Double.isNaN(v) ? "—" : String.format(Locale.ROOT, "%.2f В", v);
-                    String ver = Double.isNaN(v) ? "" : v >= 13.4 ? (v > 15.0 ? "⚠ Слишком высокое — перезаряд (регулятор генератора)" : "Двигатель работает, генератор заряжает ✓")
-                            : v >= 12.4 ? "Заглушен: аккумулятор заряжен ✓" : v >= 12.0 ? "Заглушен: аккумулятор подсел" : "Заглушен: аккумулятор разряжен — нужна зарядка или замена";
+                    // 3.12: нормы с источниками — работает 13,5–14,8 В; в покое 12,6–12,8 В полный заряд, около 12,4 В ≈ 75 %,
+                    // 12,2 В и ниже — разряжен, 11,8 В и ниже — сильно разряжен (Kwik Fit, Renogy, Rick's Auto Repair)
+                    String ver = Double.isNaN(v) ? "" : v >= 13.5 ? (v > 14.8 ? "⚠ Выше нормы 14,8 В — перезаряд (регулятор генератора)" : "Двигатель работает, генератор заряжает ✓ (норма 13,5–14,8 В)")
+                            : v >= 12.6 ? "Заглушен: аккумулятор заряжен ✓" : v >= 12.4 ? "Заглушен: заряжен примерно на 75 % — стоит подзарядить"
+                            : v > 12.2 ? "Заглушен: аккумулятор подсел" : v > 11.8 ? "Заглушен: аккумулятор разряжен — нужна зарядка" : "Заглушен: сильно разряжен (11,8 В и ниже)";
                     onScreen(s, () -> { big.setText(txt); verdict.setText(ver); });
                     if (crank[0]) {
                         crank[0] = false;
@@ -3497,13 +3501,13 @@ public class MainActivity extends Activity {
                         double run = readVolt();
                         final double mn = min, rs = rest, rn = run;
                         final double crankS = dipAt > 0 && upAt > 0 ? (upAt - dipAt) / 1000.0 : Double.NaN;
-                        String verdictCrank = mn >= 10.0 ? "аккумулятор держит пуск ✓" : mn >= 9.6 ? "на грани — аккумулятор слабеет" : "⚠ сильная просадка — аккумулятор слабый (или плохой контакт)";
-                        String verdictTime = Double.isNaN(crankS) ? (dipAt == 0 ? "прокрутки не видно — двигатель не заводили?" : "пуск не замечен")
-                                : crankS <= 2.0 ? "завёлся быстро ✓" : crankS <= 4.0 ? "заводится долго — проверьте свечи/топливо/датчики" : "⚠ очень долгий пуск — нужна диагностика пуска";
-                        String verdictRun = rn >= 13.6 && rn <= 14.8 ? "генератор заряжает ✓" : rn > 14.8 ? "⚠ перезаряд" : rn > 12.9 ? "⚠ заряд слабый — проверьте генератор и ремень" : "двигатель не завёлся?";
-                        int st = mn < 9.6 || rn > 14.8 || (rn > 12.9 && rn < 13.6) || (!Double.isNaN(crankS) && crankS > 4.0) ? BuyerReport.BAD
-                                : mn < 10.0 || (!Double.isNaN(crankS) && crankS > 2.0) ? BuyerReport.WARN
-                                : rn >= 13.6 ? BuyerReport.OK : BuyerReport.NONE;
+                        // 3.12: пуск — порог 9,6 В нагрузочного теста (BCI, при +21 °C); время прокрутки — без оценки (источника нормы нет)
+                        String verdictCrank = mn >= 9.6 ? "не ниже 9,6 В — аккумулятор держит пуск ✓" : "⚠ ниже 9,6 В — аккумулятор слабый (или плохой контакт; на морозе порог ниже)";
+                        String verdictTime = Double.isNaN(crankS) ? (dipAt == 0 ? "прокрутки не видно — двигатель не заводили?" : "пуск не замечен") : "по напряжению";
+                        String verdictRun = rn >= 13.5 && rn <= 14.8 ? "генератор заряжает ✓" : rn > 14.8 ? "⚠ выше 14,8 В — перезаряд"
+                                : rn > 12.6 ? "⚠ ниже 13,5 В — заряд слабый, проверьте генератор и ремень" : "двигатель не завёлся или генератор не заряжает (не выше 12,6 В)";
+                        int st = mn < 9.6 || rn > 14.8 || (rn > 12.6 && rn < 13.5) ? BuyerReport.BAD
+                                : rn >= 13.5 ? BuyerReport.OK : BuyerReport.NONE;
                         String sum = String.format(Locale.ROOT, "покой %.1f В · пуск мин. %.1f В%s · зарядка %.1f В", rs, mn,
                                 Double.isNaN(crankS) ? "" : String.format(Locale.ROOT, " · прокрутка %.1f с", crankS), rn);
                         ui(() -> { batteryText = sum; batteryState = st; });

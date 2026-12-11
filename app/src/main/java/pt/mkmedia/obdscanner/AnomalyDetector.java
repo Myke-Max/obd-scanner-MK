@@ -2,21 +2,18 @@ package pt.mkmedia.obdscanner;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Следит за живыми данными и замечает признаки неисправностей.
- * Это правила по типичным порогам, а не диагноз: аномалия считается, только если держится несколько замеров подряд.
+ * Пороги — только с источником (3.12, см. update), а не диагноз: аномалия считается, только если держится несколько замеров подряд.
  */
 public final class AnomalyDetector {
     private static final int NEED_IN_ROW = 3;
 
     private final Map<String, Integer> streak = new HashMap<>();
     private final Map<Integer, double[]> minMax = new HashMap<>();
-    private final LinkedList<Double> idleRpm = new LinkedList<>();
-    private long runningSince = -1;
 
     private void rule(String key, boolean cond, String text, List<String> out) {
         int n = cond ? (streak.containsKey(key) ? streak.get(key) : 0) + 1 : 0;
@@ -37,64 +34,33 @@ public final class AnomalyDetector {
         }
 
         Double rpm = v.get(0x0C);
-        Double speed = v.get(0x0D);
         Double cool = v.get(0x05);
         Double volt = v.get(0x42);
         Double stft = v.get(0x06);
         Double ltft = v.get(0x07);
-        Double oil = v.get(0x5C);
-        Double load = v.get(0x04);
 
         boolean running = rpm != null && rpm > 500;
         boolean off = rpm != null && rpm < 100;
-        if (running) {
-            if (runningSince < 0) runningSince = now;
-        } else {
-            runningSince = -1;
-        }
-
-        boolean idle = running && speed != null && speed < 1 && rpm < 1500;
-        if (idle) {
-            idleRpm.add(rpm);
-            if (idleRpm.size() > 20) idleRpm.removeFirst();
-        } else {
-            idleRpm.clear();
-        }
-
         List<String> out = new ArrayList<>();
 
+        // 3.12 (владелец: «всё техническое — только с подтверждением»): правила только с источником
+        // охлаждающая жидкость: норма около 90–105 °C, выше ~105–110 — тревожный признак (engineerfix, ALLDATA)
         rule("heat", cool != null && cool > 110,
                 "Перегрев двигателя: охлаждающая жидкость выше 110 °C", out);
-        rule("warm", cool != null && cool > 102 && cool <= 110,
-                "Температура охлаждающей жидкости повышена (выше 102 °C)", out);
-        rule("cold", running && runningSince >= 0 && now - runningSince > 10 * 60 * 1000L
-                        && cool != null && cool < 65,
-                "Двигатель не прогрелся за 10 минут работы (возможно, термостат)", out);
-        rule("oil", oil != null && oil > 140,
-                "Масло перегрето (выше 140 °C)", out);
-
-        rule("lowv", running && volt != null && volt < 12.5,
-                "Низкое напряжение при работающем двигателе (генератор или аккумулятор)", out);
-        rule("highv", running && volt != null && volt > 15.0,
-                "Слишком высокое напряжение бортсети (регулятор генератора)", out);
-        rule("offv", off && volt != null && volt < 11.8,
-                "Аккумулятор сильно разряжен", out);
-
-        rule("ltft", ltft != null && Math.abs(ltft) > 15,
-                "Длинная коррекция топлива вне нормы (подсос воздуха, топливо, датчики)", out);
+        rule("warm", cool != null && cool > 105 && cool <= 110,
+                "Температура охлаждающей жидкости выше обычной (норма около 90–105 °C)", out);
+        // напряжение: при работающем двигателе 13,5–14,8 В; 12,6 В — заряженный аккумулятор в покое; 11,8 В и ниже — разряжен
+        rule("lowv", running && volt != null && volt < 12.6,
+                "При работающем двигателе ниже 12,6 В — генератор не заряжает", out);
+        rule("highv", running && volt != null && volt > 14.8,
+                "Напряжение бортсети выше нормы 14,8 В (регулятор генератора)", out);
+        rule("offv", off && volt != null && volt <= 11.8,
+                "Аккумулятор разряжен (11,8 В и ниже)", out);
+        // коррекции топлива: норма ±10 % (учебник ASE); ошибку смеси блок ставит обычно около ±25 % (RepairPal)
+        rule("ltft", ltft != null && Math.abs(ltft) > 10,
+                "Длинная коррекция топлива вне нормы ±10 % (подсос воздуха, топливо, датчики)", out);
         rule("stft", running && stft != null && Math.abs(stft) > 25,
-                "Короткая коррекция топлива сильно отклонена", out);
-
-        double min = Double.MAX_VALUE;
-        double max = -Double.MAX_VALUE;
-        for (double r : idleRpm) {
-            min = Math.min(min, r);
-            max = Math.max(max, r);
-        }
-        rule("idle", idleRpm.size() >= 15 && (max - min) > 300,
-                "Нестабильные обороты на холостом ходу", out);
-        rule("loadidle", idle && load != null && load > 65,
-                "Высокая нагрузка двигателя на холостом ходу", out);
+                "Короткая коррекция топлива за ±25 % — около порога ошибки смеси", out);
         return out;
     }
 
