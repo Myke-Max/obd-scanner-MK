@@ -19,7 +19,6 @@ class FakeObd extends ObdConnection {
 
     FakeObd() {
         LiveRelay.disabled = true;
-        logTraffic = false;
     }
 
     FakeObd on(String cmd, String answer) {
