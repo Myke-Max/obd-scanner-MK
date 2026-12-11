@@ -3241,6 +3241,13 @@ public class MainActivity extends Activity {
         for (AllModules.Module m : modules) {
             c.addView(ui.label(m.title() + " · " + m.id()));
             LinearLayout card = ui.card();
+            if (!m.ids.isEmpty()) {   // 3.12: паспорт блока (номер детали, программа…)
+                StringBuilder id = new StringBuilder();
+                for (Map.Entry<String, String> e : m.ids.entrySet()) id.append(id.length() > 0 ? "\n" : "").append(e.getKey()).append(": ").append(e.getValue());
+                TextView it = ui.text(id.toString(), 11.5f, Ui.TEXT2, false);
+                it.setPadding(0, 0, 0, ui.dp(6));
+                card.addView(it);
+            }
             if (m.faults.isEmpty()) {
                 card.addView(ui.text(m.refused ? "Блок не дал прочитать ошибки" + (m.refuseWhy.isEmpty() ? "" : ": " + m.refuseWhy) : "✓ Ошибок нет", 14f, m.refused ? Ui.TEXT2 : Ui.GREEN, false));
             } else {

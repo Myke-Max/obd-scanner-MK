@@ -36,6 +36,8 @@ final class AllModules {
         final List<Fault> faults = new ArrayList<>();
         /** 3.12: блок на 29-битном адресе 18 DA tx F1 (Fiat и др.); tx = rx = адрес блока (байт). */
         boolean ext;
+        /** 3.12: паспорт блока по ISO 14229 (что блок отдал): название → значение. */
+        final java.util.LinkedHashMap<String, String> ids = new java.util.LinkedHashMap<>();
 
         Module(int tx, int rx) {
             this.tx = tx;
@@ -179,6 +181,7 @@ final class AllModules {
                 select(obd, m);
                 List<Integer> nm = EcuScanner.udsRequest(obd, "22F197", 3000);
                 if (nm != null && nm.size() > 3 && nm.get(0) == 0x62) m.name = ascii(nm, 3);
+                readIds(obd, m);
                 readFaults(obd, m);
                 AppLog.log("Все блоки: " + m.id() + " «" + m.title() + "» ошибок " + m.faults.size() + (m.kwp ? " (KWP)" : ""));
             }
@@ -217,6 +220,24 @@ final class AllModules {
     /** Подходит ли общее описание кода к этому блоку. */
     static boolean applies(Module m, String code) {
         return !code.startsWith("P") || powertrain(m);
+    }
+
+    /**
+     * 3.12 (владелец: «найди всё по этому блоку Marelli»): паспорт блока — стандартные идентификаторы ISO 14229 (только чтение):
+     * номер детали, поставщик, серийный номер, номер железа, номер и версия программы. Что блок не отдал — пропускается.
+     */
+    static final String[][] ID_DIDS = {{"F187", "номер детали"}, {"F18A", "поставщик"}, {"F18C", "серийный номер"},
+            {"F191", "номер железа"}, {"F194", "номер программы"}, {"F195", "версия программы"}};
+
+    private static void readIds(ObdConnection obd, Module m) throws IOException {
+        for (String[] d : ID_DIDS) {
+            List<Integer> r = EcuScanner.udsRequest(obd, "22" + d[0], 2000);
+            if (r == null || r.size() <= 3 || r.get(0) != 0x62) continue;
+            String a = ascii(r, 3);
+            String v = a.length() >= 2 ? a : hex(r.subList(3, r.size())).trim();
+            if (!v.isEmpty()) m.ids.put(d[1], v);
+        }
+        if (!m.ids.isEmpty()) AppLog.log("Все блоки: паспорт " + m.id() + " " + m.ids);
     }
 
     private static void readFaults(ObdConnection obd, Module m) throws IOException {
@@ -293,6 +314,11 @@ final class AllModules {
         int total = 0;
         for (Module m : mods) {
             sb.append(m.title()).append(" [").append(m.id()).append("]: ");
+            if (!m.ids.isEmpty()) {
+                StringBuilder id = new StringBuilder();
+                for (java.util.Map.Entry<String, String> e : m.ids.entrySet()) id.append(id.length() > 0 ? ", " : "").append(e.getKey()).append(" ").append(e.getValue());
+                sb.append("(").append(id).append(") ");
+            }
             if (m.faults.isEmpty()) sb.append(m.refused ? "чтение ошибок не дал" + (m.refuseWhy.isEmpty() ? "" : " (" + m.refuseWhy + ")") + "\n" : "ошибок нет\n");
             else {
                 sb.append("ошибок ").append(m.faults.size()).append("\n");

@@ -81,6 +81,8 @@ public class KinAndExtAddressTest {
         assertTrue(eng.title(), eng.title().contains("двигатель"));
         assertTrue(AllModules.powertrain(eng));
         assertEquals("P2002-22", eng.faults.get(0).code);
+        assertEquals("DEMO-PART-0001", eng.ids.get("номер детали"));
+        assertTrue(AllModules.report(found, "Fiat").contains("номер детали DEMO-PART-0001"));
         // не Fiat и 11-битный CAN — 29-битные адреса не ищем
         for (AllModules.Module m : AllModules.scan(new SimObd(), false, "Toyota", "Corolla")) assertFalse(m.ext);
     }
