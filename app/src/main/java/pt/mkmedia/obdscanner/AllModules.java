@@ -34,6 +34,8 @@ final class AllModules {
         /** 3.9: причина отказа (ISO 14229), "" — нет. */
         String refuseWhy = "";
         final List<Fault> faults = new ArrayList<>();
+        /** 3.12: блок на 29-битном адресе 18 DA tx F1 (Fiat и др.); tx = rx = адрес блока (байт). */
+        boolean ext;
 
         Module(int tx, int rx) {
             this.tx = tx;
@@ -41,13 +43,29 @@ final class AllModules {
         }
 
         String id() {
-            return String.format(Locale.ROOT, "%03X", tx);
+            return ext ? String.format(Locale.ROOT, "18DA%02XF1", tx) : String.format(Locale.ROOT, "%03X", tx);
         }
 
         String title() {
-            String known = !ddtName.isEmpty() ? ddtName : knownName(tx, rx);
+            String known = !ddtName.isEmpty() ? ddtName : ext ? knownName29(tx) : knownName(tx, rx);
             if (!name.isEmpty()) return name + (known.isEmpty() ? "" : " (" + known + ")");
             return known.isEmpty() ? "Блок " + id() : known;
+        }
+    }
+
+    /**
+     * 3.12: названия блоков на 29-битных адресах — только подтверждённые базой OBDb (FIAT-Panda/500, Fiat): 10 — двигатель
+     * (обороты, температура, сажевый фильтр), 18 — коробка (передача, температура масла), 30 — ABS/ESP (скорости колёс,
+     * угол руля), 40 — кузовной блок (напряжение BCM), C7 — датчики давления в шинах.
+     */
+    private static String knownName29(int a) {
+        switch (a) {
+            case 0x10: return "двигатель";
+            case 0x18: return "коробка передач";
+            case 0x30: return "ABS/ESP";
+            case 0x40: return "кузовной блок (BCM)";
+            case 0xC7: return "давление в шинах";
+            default: return "";
         }
     }
 
@@ -70,10 +88,13 @@ final class AllModules {
     }
 
     private static void select(ObdConnection obd, int tx, int rx) throws IOException {
-        String t = String.format(Locale.ROOT, "%03X", tx);
-        obd.send("ATSH " + t, 1000);
-        obd.send("ATCRA " + String.format(Locale.ROOT, "%03X", rx), 1000);
-        obd.send("ATFCSH " + t, 1000);
+        ModelData.address(obd, String.format(Locale.ROOT, "%03X", tx), String.format(Locale.ROOT, "%03X", rx));
+    }
+
+    /** 3.12: блок — по его виду адреса. */
+    private static void select(ObdConnection obd, Module m) throws IOException {
+        if (m.ext) ModelData.address(obd, String.format(Locale.ROOT, "DA%02X", m.tx), String.format(Locale.ROOT, "%02X", m.tx));
+        else select(obd, m.tx, m.rx);
     }
 
     private static void prepare(ObdConnection obd) throws IOException {
@@ -88,6 +109,7 @@ final class AllModules {
         try {
             obd.send("ATFCSM 0", 500);
             obd.send("ATST 32", 500);
+            ModelData.restoreProto(obd);
             obd.send("ATAR", 1500);
             obd.send("ATSH 7DF", 1500);
             obd.send("ATH0", 1500);
@@ -133,11 +155,28 @@ final class AllModules {
                 found.add(m);
                 AppLog.log(String.format(Locale.ROOT, "Все блоки: %03X отвечает (%s)", p[0], hex(r)));
             }
+            // 3.12: блоки на 29-битных адресах 18 DA xx F1 (у Fiat так стоят ABS, подушки, кузов, приборка) — раньше не искались
+            String dpn = obd.send("ATDPN", 1000).replace(">", "").replaceAll("\\s", "").replace("A", "");
+            boolean ext = dpn.equals("7") || dpn.equals("9") || fiatGroup(make);
+            AppLog.log("Все блоки: протокол " + dpn + ", поиск 29-битных адресов " + (ext ? "да" : "нет (не Fiat-группа и не 29-битный CAN)"));
+            if (ext) {
+                for (int a = 0; a <= 0xFF; a++) {
+                    if (a == 0xF1) continue;   // адрес самого тестера
+                    Progress.set("Ищу блоки управления (29-битные адреса)", a + 1, 256);
+                    Module m = new Module(a, a);
+                    m.ext = true;
+                    select(obd, m);
+                    List<Integer> r = EcuScanner.udsRequest(obd, "3E00", 600);
+                    if (r == null) continue;
+                    found.add(m);
+                    AppLog.log(String.format(Locale.ROOT, "Все блоки: %s отвечает (%s)", m.id(), hex(r)));
+                }
+            }
             obd.send("ATST 96", 1000); // ~600 мс — для чтения ошибок (длинные ответы)
             for (int i = 0; i < found.size(); i++) {
                 Module m = found.get(i);
                 Progress.set("Читаю ошибки блоков", i + 1, found.size());
-                select(obd, m.tx, m.rx);
+                select(obd, m);
                 List<Integer> nm = EcuScanner.udsRequest(obd, "22F197", 3000);
                 if (nm != null && nm.size() > 3 && nm.get(0) == 0x62) m.name = ascii(nm, 3);
                 readFaults(obd, m);
@@ -152,9 +191,16 @@ final class AllModules {
         return found;
     }
 
-    /** Блок двигателя или коробки (стандартные адреса 7E0–7E7). */
+    /** Блок двигателя или коробки (стандартные адреса 7E0–7E7; 3.12: на 29-битных — 10 двигатель, 18 коробка). */
     static boolean powertrain(Module m) {
+        if (m.ext) return m.tx == 0x10 || m.tx == 0x18;
         return m.tx >= 0x7E0 && m.tx <= 0x7E7;
+    }
+
+    /** 3.12: Fiat-группа (у неё блоки на 29-битных адресах). */
+    static boolean fiatGroup(String make) {
+        String m = ModelData.fold(make);
+        return m.equals("fiat") || m.equals("abarth") || m.equals("lancia") || m.equals("alfaromeo");
     }
 
     /**
@@ -206,7 +252,7 @@ final class AllModules {
         try {
             prepare(obd);
             obd.send("ATST 96", 1000);
-            select(obd, m.tx, m.rx);
+            select(obd, m);
             AppLog.log("Все блоки: стираю ошибки блока " + m.id());
             List<Integer> r = EcuScanner.udsRequest(obd, m.kwp ? "14FF00" : "14FFFFFF", 6000);
             if (r != null && !r.isEmpty() && r.get(0) == 0x54) return null;

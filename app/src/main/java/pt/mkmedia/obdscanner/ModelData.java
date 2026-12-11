@@ -19,8 +19,8 @@ import java.util.zip.ZipInputStream;
 
 /**
  * 3.5: показатели марки и модели из базы OBDb (github.com/OBDb, лицензия CC BY-SA 4.0).
- * resources/obdb_models.zip — 316 моделей, ~115 тысяч показателей (собрано 07.12.2026; только службы 21/22 и обычная
- * 11-битная адресация — то, что умеет адаптер ELM/STN без доработки). Здесь: загрузка модели, разбор ответа, темы
+ * resources/obdb_models.zip — 3.12: 660 моделей, ~256 тысяч показателей (пересобрано 11.12.2026, с 29-битными адресами; было 316 и
+ * только 11-битные адреса; без расширенной адресации eax — BMW/MINI). Здесь: загрузка модели, разбор ответа, темы
  * (пробег при событиях, сажевый фильтр, форсунки, масло, батарея гибрида…). Всё только чтение.
  */
 final class ModelData {
@@ -41,6 +41,8 @@ final class ModelData {
 
     static final class Command {
         String h, r, s, d;
+        /** 3.12: 29-битные адреса OBDb — приоритет (pri, по умолчанию 18) и адрес тестера (tst, по умолчанию F1). */
+        String pr = "", ts = "";
         Integer from, to;
         List<Integer> years;
         final List<Sig> sigs = new ArrayList<>();
@@ -128,10 +130,17 @@ final class ModelData {
 
     static List<String[]> modelsOf(String make) {
         if (make == null) return new ArrayList<>();
+        String m = fold(make);
         for (Map.Entry<String, List<String[]>> e : index().entrySet()) {
-            if (e.getKey().equalsIgnoreCase(make)) return e.getValue();
+            if (fold(e.getKey()).equals(m)) return e.getValue();
         }
         return new ArrayList<>();
+    }
+
+    /** 3.12: марка без регистра, пробелов, дефисов и надстрочных знаков («Citroën» = «CITROEN», «Alfa-Romeo» = «Alfa Romeo»). */
+    static String fold(String s) {
+        String n = java.text.Normalizer.normalize(s == null ? "" : s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        return n.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     private static String norm(String s) {
@@ -140,17 +149,73 @@ final class ModelData {
 
     /** Файл модели в базе по марке и модели из гаража, или null. Точное совпадение, затем «начинается с». */
     static String bestMatch(String make, String model) {
+        return bestMatch(make, model, 0);
+    }
+
+    /**
+     * 3.12 (владелец: «если база подходит к другим моделям — применяй»): точная модель; иначе машина-близнец (TWINS);
+     * иначе общий файл марки из OBDb (OBDb держит его для всей марки); иначе общий файл марки той же группы (Odometer.GROUPS).
+     * Откуда взяты данные — originNote.
+     */
+    static String bestMatch(String make, String model, int year) {
         String m = norm(model);
         if (m.isEmpty()) return null;
         List<String[]> list = modelsOf(make);
         for (String[] x : list) if (norm(x[0]).equals(m)) return x[1];
         for (String[] x : list) if (norm(x[0]).startsWith(m) || m.startsWith(norm(x[0]))) return x[1];
+        String[] twin = twinOf(make, model, year);
+        if (twin != null) {
+            String f = makeFile(twin[0]);
+            if (f != null) return f;
+        }
+        String f = makeFile(make);
+        if (f != null) return f;
+        for (String kin : Odometer.kinMakes(make)) {
+            f = makeFile(kin);
+            if (f != null) return f;
+        }
         return null;
+    }
+
+    /**
+     * 3.12: машины-близнецы (одна машина под разными марками): {марка, модель, год с, год по (0 — любой), марка-источник, основание}.
+     * Только то, что известно точно; год у Opel Combo обязателен — Combo C (до 2011) и Combo E (с 2018) другие машины.
+     */
+    static final String[][] TWINS = {
+            {"Opel", "Combo", "2012", "2018", "Fiat", "Opel Combo D (2012–2018) — это Fiat Doblò (263), выпуск Fiat в Турции"},
+            {"Vauxhall", "Combo", "2012", "2018", "Fiat", "Vauxhall Combo D (2012–2018) — это Fiat Doblò (263)"},
+            {"RAM", "ProMaster City", "0", "0", "Fiat", "Ram ProMaster City — это Fiat Doblò (263) для США"},
+    };
+
+    static String[] twinOf(String make, String model, int year) {
+        for (String[] t : TWINS) {
+            if (!norm(t[0]).equals(norm(make)) || !norm(model).startsWith(norm(t[1]))) continue;
+            int from = Integer.parseInt(t[2]), to = Integer.parseInt(t[3]);
+            if (from > 0 && (year <= 0 || year < from || year > to)) continue;
+            return new String[]{t[4], t[5]};
+        }
+        return null;
+    }
+
+    /** Общий файл марки (модель «») или null. */
+    static String makeFile(String make) {
+        for (String[] x : modelsOf(make)) if (x[0].isEmpty()) return x[1];
+        return null;
+    }
+
+    /** 3.12: откуда данные для этой машины — «» (своя модель) или пояснение для экрана. */
+    static String originNote(String make, String model, int year, String file) {
+        if (file == null) return "";
+        for (String[] x : modelsOf(make)) if (x[1].equals(file) && !x[0].isEmpty()) return "";
+        String[] twin = twinOf(make, model, year);
+        if (twin != null && file.equals(makeFile(twin[0]))) return "Своей модели в базе нет — данные марки " + twin[0] + ": " + twin[1] + ".";
+        if (file.equals(makeFile(make))) return "Своей модели в базе нет — общие данные марки из OBDb (для всех моделей марки; часть команд может не ответить).";
+        return "Своей марки в базе нет — общие данные родственной марки: " + titleOf(file) + " (одна группа, общие блоки; часть команд может не ответить).";
     }
 
     static String titleOf(String file) {
         for (Map.Entry<String, List<String[]>> e : index().entrySet()) {
-            for (String[] x : e.getValue()) if (x[1].equals(file)) return e.getKey() + " " + x[0];
+            for (String[] x : e.getValue()) if (x[1].equals(file)) return x[0].isEmpty() ? e.getKey() + " (общие данные марки)" : e.getKey() + " " + x[0];
         }
         return file;
     }
@@ -197,6 +262,8 @@ final class ModelData {
                 cmd.r = c.getString("r");
                 cmd.s = c.getString("s");
                 cmd.d = c.getString("d");
+                cmd.pr = c.optString("pr", "");
+                cmd.ts = c.optString("ts", "");
                 JSONObject f = c.optJSONObject("f");
                 if (f != null) {
                     if (f.has("from")) cmd.from = f.getInt("from");
@@ -336,6 +403,7 @@ final class ModelData {
         List<Value> out = new ArrayList<>();
         if (need.isEmpty()) return out;
         Map<String, Integer> silent = new HashMap<>();   // блок не ответил 2 раза подряд — дальше его не спрашиваем
+        Map<String, Integer> skipped = new LinkedHashMap<>();   // 3.12: сколько запросов пропущено у молчащего блока — в журнал
         try {
             physicalMode(obd);
             String cur = "";
@@ -343,10 +411,14 @@ final class ModelData {
             for (Map.Entry<String, Command> e : need.entrySet()) {
                 Command c = e.getValue();
                 Progress.set(stage, ++i, need.size());
-                if (silent.getOrDefault(c.h, 0) >= 2) continue;
-                if (!c.h.equals(cur)) {
-                    address(obd, c.h, c.r);
-                    cur = c.h;
+                if (silent.getOrDefault(c.h, 0) >= 2) {
+                    skipped.merge(c.h, 1, Integer::sum);
+                    continue;
+                }
+                String key = c.h + "|" + c.r + "|" + c.pr + "|" + c.ts;
+                if (!key.equals(cur)) {
+                    address(obd, c);
+                    cur = key;
                 }
                 List<Integer> r = EcuScanner.udsRequest(obd, c.s + c.d, 2000);
                 if (r == null) {
@@ -367,6 +439,9 @@ final class ModelData {
             }
         } finally {
             normalMode(obd, "Показатели модели");
+        }
+        for (Map.Entry<String, Integer> e : skipped.entrySet()) {
+            AppLog.log("Показатели модели: блок " + e.getKey() + " не ответил 2 раза подряд — его остальные запросы (" + e.getValue() + ") пропущены");
         }
         AppLog.log("Показатели модели " + m.file + " (" + stage + "): запросов " + need.size() + ", значений " + out.size());
         return out;
@@ -390,6 +465,18 @@ final class ModelData {
      * адаптер переключается на тот же CAN с 29-битными адресами (протокол 6 → 7, 8 → 9), потом возвращается.
      */
     static void address(ObdConnection obd, String h, String r) throws IOException {
+        address(obd, h, r, "", "");
+    }
+
+    static void address(ObdConnection obd, Command c) throws IOException {
+        address(obd, c.h, c.r, c.pr, c.ts);
+    }
+
+    /**
+     * 3.12: 29-битный адрес как в OBDb (github.com/OBDb/.schemas, can/signals.py): запрос — pri(18) · h · tst(F1);
+     * ответ: rax из 2 знаков — pri DA F1 rax, из 6 знаков — pri · rax, из 8 — целиком.
+     */
+    static void address(ObdConnection obd, String h, String r, String pri, String tst) throws IOException {
         if (h.length() == 4) {
             String dpn = obd.send("ATDPN", 1000).replace(">", "").replaceAll("\\s", "").replace("A", "");
             if (dpn.equals("6") || dpn.equals("8")) {
@@ -400,10 +487,13 @@ final class ModelData {
                 obd.send("ATSP" + to, 1000);
                 AppLog.log("29-битные адреса: протокол " + dpn + " → " + to + " на время чтения");
             }
-            obd.send("ATCP 18", 1000);
-            obd.send("ATSH " + h + "F1", 1000);
-            obd.send("ATCRA 18" + h.substring(0, 2) + "F1" + r, 1000);
-            obd.send("ATFCSH 18" + h + "F1", 1000);
+            String p = pri == null || pri.isEmpty() ? "18" : pri;
+            String t = tst == null || tst.isEmpty() ? "F1" : tst;
+            String rx = r.length() <= 2 ? p + "DAF1" + (r.length() == 1 ? "0" + r : r) : r.length() <= 6 ? p + r : r;
+            obd.send("ATCP " + p, 1000);
+            obd.send("ATSH " + h + t, 1000);
+            obd.send("ATCRA " + rx, 1000);
+            obd.send("ATFCSH " + p + h + t, 1000);
             return;
         }
         restoreProto(obd);
@@ -413,7 +503,7 @@ final class ModelData {
     }
 
     /** Вернуть протокол, который был до 29-битных адресов (если переключали). */
-    private static void restoreProto(ObdConnection obd) throws IOException {
+    static void restoreProto(ObdConnection obd) throws IOException {
         String p;
         synchronized (protoBefore) {
             p = protoBefore.remove(obd);

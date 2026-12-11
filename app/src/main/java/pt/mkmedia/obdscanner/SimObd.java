@@ -164,6 +164,9 @@ final class SimObd extends ObdConnection {
 
     private String module(String c) {
         String h = header;
+        if (h.equals("DA10F1") && c.equals("3E00")) return "7E00";                          // 3.12: «Все блоки» — 29-битный адрес
+        if (h.equals("DA10F1") && c.equals("1902FF")) return "5902FF" + "20022208";       // P2002-22 в памяти
+        if (h.equals("DA10F1") && c.equals("22F197")) return "62F197" + ascii("MJD ENGINE");
         if (h.equals("DA10F1") && c.startsWith("22")) return fiat(c);
         // 3.4: пробег в нескольких блоках (123 456 км): стандарт UDS, Toyota 0103 (приборка/шлюз, единицы км), Toyota 21 28
         if (c.equals("22F4A6") && h.equals("7E0")) return "62F4A6" + "0012D687";

@@ -83,7 +83,7 @@ final class Capability {
         }
 
         Section mdl = new Section("Данные модели (база OBDb)");
-        String file = ModelData.bestMatch(make, model);
+        String file = ModelData.bestMatch(make, model, year);
         if (file == null) {
             mdl.add(0, "Модели «" + (make + " " + model).trim() + "» в базе OBDb нет: данные модели, состояние узлов, батарея гибрида и пробег при событиях недоступны. Подходящую модель можно выбрать вручную после подключения.");
         } else {
@@ -95,6 +95,8 @@ final class Capability {
                 for (int v : secs.values()) total += v;
                 mdl.add(total > 0 ? 2 : 1, "Модель в базе: " + ModelData.titleOf(file) + " — показателей " + total + (year > 0 ? " для " + year + " г." : "")
                         + (total == 0 ? " (для этого года данных нет)" : ""));
+                String origin = ModelData.originNote(make, model, year, file);   // 3.12: данные марки / близнеца — откуда
+                if (!origin.isEmpty()) mdl.add(1, origin);
                 if (ModelData.has(m, y, ModelData::isEventOdometer)) mdl.add(2, "Пробег, запомненный блоками при событиях — проверка скрутки");
                 if (ModelData.has(m, y, ModelData::isBatteryDisconnect)) mdl.add(2, "Пробег после отключения аккумулятора — видно «подготовку» перед продажей");
                 List<String> topics = new ArrayList<>();

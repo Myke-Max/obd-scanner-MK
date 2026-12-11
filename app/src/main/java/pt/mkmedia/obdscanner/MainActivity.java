@@ -2539,7 +2539,7 @@ public class MainActivity extends Activity {
         Garage.Car car = car();
         if (car != null && "-".equals(car.obdb)) return null;
         if (car != null && !car.obdb.isEmpty()) return car.obdb;
-        return ModelData.bestMatch(carMake(), carModel());
+        return ModelData.bestMatch(carMake(), carModel(), carYear());
     }
 
     /** Загруженная модель или null. В фоновом потоке. */
@@ -2794,6 +2794,12 @@ public class MainActivity extends Activity {
             });
             return;
         }
+        String origin = ModelData.originNote(carMake(), carModel(), carYear(), modelFile());
+        if (!origin.isEmpty()) {
+            TextView on = ui.text("ℹ️ " + origin, 12.5f, Ui.TEXT2, false);
+            on.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+            c.addView(on);
+        }
         boolean any = false;
         for (String[] t : ModelData.TOPICS) {
             List<ModelData.Value> l = condition.get(t[0]);
@@ -2917,6 +2923,8 @@ public class MainActivity extends Activity {
                 for (int n : secs.values()) total += n;
                 head.addView(ui.text("Показателей в базе: " + total + (carYear() > 0 ? " (для " + carYear() + " г.)" : "")
                         + ". Откройте раздел — приложение прочитает его с машины.", 12.5f, Ui.TEXT2, false));
+                String origin = ModelData.originNote(carMake(), carModel(), carYear(), file);
+                if (!origin.isEmpty()) head.addView(ui.text("ℹ️ " + origin, 12.5f, Ui.ORANGE, false));
                 TextView ch = ui.chip("Сменить модель ›", Ui.PRIMARY);
                 ch.setOnClickListener(v -> go(this::modelPickScreen));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);

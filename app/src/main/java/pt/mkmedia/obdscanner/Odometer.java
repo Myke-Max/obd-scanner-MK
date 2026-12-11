@@ -18,7 +18,7 @@ import java.util.Map;
  *  • VAG: 22 2203 в приборке, ABS, руле, шлюзе (OVMS vweup; проверено на Octavia 2014);
  *  • остальные марки — база OBDb (github.com/OBDb, лицензия CC BY-SA 4.0): адрес блока, команда, где в ответе пробег,
  *    множитель и единицы, отдельно по моделям. Файл resources/odometer_obdb.json собран 07.12.2026 из 383 моделей,
- *    оставлен только текущий пробег (не «пробег при событии»), обычная 11-битная адресация.
+ *    оставлен только текущий пробег (не «пробег при событии»). 3.12: пересобран 11.12.2026 из 660 моделей, с 29-битными адресами.
  * Пробег в машину не пишется.
  */
 final class Odometer {
@@ -40,6 +40,7 @@ final class Odometer {
 
     static final class Cmd {
         String h, r, s, d, u, n;
+        String pr = "", ts = "";   // 3.12: 29-битные адреса OBDb
         int b, l;
         double m = 1, v = 1, a = 0;
         boolean le;
@@ -69,7 +70,23 @@ final class Odometer {
             {"Toyota", "Lexus", "Scion"}, {"Hyundai", "Kia", "Genesis"}, {"Nissan", "Infiniti"},
             {"Renault", "Dacia"}, {"Peugeot", "Citroën", "DS", "Opel"}, {"Chrysler", "Dodge", "Jeep", "RAM"},
             {"Ford", "Lincoln"}, {"Jaguar", "Land Rover"}, {"Volvo", "Polestar"},
+            // 3.12 (владелец: «база подходит к другим моделям — применяй»): Abarth и Lancia Ypsilon — на платформе Fiat,
+            // Alfa Romeo — та же группа; у Fiat блоки на 29-битных адресах, команды пробега Fiat пробуются и у них
+            {"Fiat", "Abarth", "Lancia", "Alfa Romeo"},
     };
+
+    /** 3.12: родственные марки (та же группа, общие блоки) — без самой марки. */
+    static List<String> kinMakes(String make) {
+        List<String> out = new ArrayList<>();
+        if (make == null || make.isEmpty()) return out;
+        String m = ModelData.fold(make);
+        for (String[] g : GROUPS) {
+            boolean in = false;
+            for (String x : g) if (ModelData.fold(x).equals(m)) in = true;
+            if (in) for (String x : g) if (!ModelData.fold(x).equals(m)) out.add(x);
+        }
+        return out;
+    }
 
     static boolean isVag(String make) {
         return make != null && make.matches("Volkswagen|Audi|Skoda|Seat|Cupra");
@@ -80,11 +97,7 @@ final class Odometer {
         List<String> makes = new ArrayList<>();
         if (make != null && !make.isEmpty()) {
             makes.add(make);
-            for (String[] g : GROUPS) {
-                boolean in = false;
-                for (String x : g) if (x.equalsIgnoreCase(make)) in = true;
-                if (in) for (String x : g) if (!x.equalsIgnoreCase(make)) makes.add(x);
-            }
+            makes.addAll(kinMakes(make));
         }
         List<Cmd> mine = new ArrayList<>(), rest = new ArrayList<>();
         JSONObject all = data().optJSONObject("makes");
@@ -94,7 +107,7 @@ final class Odometer {
             JSONArray arr = null;
             for (java.util.Iterator<String> it = all.keys(); it.hasNext(); ) {
                 String k = it.next();
-                if (k.equalsIgnoreCase(mk)) arr = all.optJSONArray(k);
+                if (ModelData.fold(k).equals(ModelData.fold(mk))) arr = all.optJSONArray(k);
             }
             if (arr == null) continue;
             for (int i = 0; i < arr.length(); i++) {
@@ -105,6 +118,8 @@ final class Odometer {
                 c.r = o.optString("r");
                 c.s = o.optString("s");
                 c.d = o.optString("d");
+                c.pr = o.optString("pr", "");
+                c.ts = o.optString("ts", "");
                 c.u = o.optString("u");
                 c.n = o.optString("n");
                 c.b = o.optInt("b", 0);
@@ -125,7 +140,7 @@ final class Odometer {
                         if (!mdl.isEmpty() && (xl.equals(mdl) || xl.startsWith(mdl + " "))) match = true;
                     }
                 }
-                (match && mk.equalsIgnoreCase(make) ? mine : rest).add(c);
+                (match && ModelData.fold(mk).equals(ModelData.fold(make)) ? mine : rest).add(c);
             }
         }
         // одинаковый запрос к одному блоку — один раз (первый вариант: своей модели или самый распространённый)
@@ -189,9 +204,7 @@ final class Odometer {
     }
 
     private static void select(ObdConnection obd, String tx, String rx) throws IOException {
-        obd.send("ATSH " + tx, 1000);
-        obd.send("ATCRA " + rx, 1000);
-        obd.send("ATFCSH " + tx, 1000);
+        ModelData.address(obd, tx, rx);   // 3.12: там же — возврат протокола после 29-битных адресов
     }
 
     private static boolean plausible(double km) {
@@ -243,12 +256,13 @@ final class Odometer {
                 Cmd c = cmds.get(i);
                 Progress.set("Пробег: блоки " + (make == null ? "" : make), i + 1, cmds.size());
                 String req = c.s + c.d;
-                String key = c.h + "|" + req;
+                String key = c.h + "|" + c.r + "|" + c.pr + "|" + c.ts + "|" + req;
                 List<Integer> r;
                 if (cache.containsKey(key)) {
                     r = cache.get(key);
                 } else {
-                    select(obd, c.h, c.r);
+                    if (c.h.length() == 4) ModelData.address(obd, c.h, c.r, c.pr, c.ts);   // 3.12: 29-битный адрес
+                    else select(obd, c.h, c.r);
                     r = EcuScanner.udsRequest(obd, req, 2000);
                     cache.put(key, r);
                 }
@@ -259,17 +273,10 @@ final class Odometer {
                 StringBuilder note = new StringBuilder();
                 double km = decode(c, payload, note);
                 if (!plausible(km)) continue;
-                out.add(new Reading(c.h, nameRu(c.n), "база OBDb", km, note.toString()));
+                out.add(new Reading(c.h.length() == 4 ? (c.pr.isEmpty() ? "18" : c.pr) + c.h + (c.ts.isEmpty() ? "F1" : c.ts) : c.h, nameRu(c.n), "база OBDb", km, note.toString()));
             }
         } finally {
-            try {
-                obd.send("ATFCSM 0", 500);
-                obd.send("ATST 32", 500);
-                obd.send("ATAR", 1500);
-                obd.send("ATSH 7DF", 1500);
-            } catch (IOException e) {
-                AppLog.log("Пробег: не удалось вернуть адаптер в обычный режим: " + e.getMessage());
-            }
+            ModelData.normalMode(obd, "Пробег");   // 3.12: и протокол, если переключался на 29-битные адреса
         }
         for (Reading r : out) {
             AppLog.log(String.format(Locale.ROOT, "Пробег: %s «%s» = %.1f км (%s)", r.module, r.name, r.km, r.source));
