@@ -161,8 +161,9 @@ final class ModelData {
         String m = norm(model);
         if (m.isEmpty()) return null;
         List<String[]> list = modelsOf(make);
-        for (String[] x : list) if (norm(x[0]).equals(m)) return x[1];
-        for (String[] x : list) if (norm(x[0]).startsWith(m) || m.startsWith(norm(x[0]))) return x[1];
+        for (String[] x : list) if (!x[0].isEmpty() && norm(x[0]).equals(m)) return x[1];
+        // общий файл марки (модель «») — не «начинается с» (пустая строка совпала бы с любой моделью раньше близнеца)
+        for (String[] x : list) if (!x[0].isEmpty() && (norm(x[0]).startsWith(m) || m.startsWith(norm(x[0])))) return x[1];
         String[] twin = twinOf(make, model, year);
         if (twin != null) {
             String f = makeFile(twin[0]);
