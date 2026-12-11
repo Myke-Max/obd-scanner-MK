@@ -11,7 +11,10 @@ import java.util.Locale;
 
 /**
  * 3.10: напоминания о сервисе для машины из гаража: что когда меняли (пробег и дата) и через сколько менять снова.
- * Сроки по умолчанию — обычные; у каждой машины свои, их надо сверить с сервисной книжкой и поправить.
+ * Сроки по умолчанию — ориентир, их поставил ассистент (не регламент марки); у каждой машины свои — сверить с сервисной
+ * книжкой и поправить. 3.12.3: у дизеля 1.3 MultiJet (Fiat и машины с тем же мотором) вместо «Ремень ГРМ» — «Цепь ГРМ»:
+ * у этого мотора привод распредвала цепью (fiatforum, Autodoc; инструкция Fiat Punto — замена ремня «кроме 1.3 Multijet»;
+ * Википедия «Fiat JTD»: тот же мотор — Opel/Vauxhall 1.3 CDTI, Suzuki 1.3 DDiS). Срока замены цепи у Fiat нет — без срока.
  */
 final class ServicePlan {
     private ServicePlan() {}
@@ -76,6 +79,25 @@ final class ServicePlan {
         return Math.round(days / 30.0) + " мес.";
     }
 
+    /** Марки, у которых дизель 1.3 — мотор Fiat 1.3 MultiJet (Википедия «Fiat JTD»). */
+    static final String MJ13_MAKES = "Fiat|Abarth|Alfa Romeo|Lancia|Opel|Vauxhall|Suzuki|Ram";
+
+    /** Дизель 1.3 MultiJet: ГРМ на цепи. Объём не указан — не знаем, ремень оставляем. */
+    static boolean chainMj13(Garage.Car car) {
+        return car != null && car.fuel != null && car.fuel.startsWith("Дизель") && car.make != null
+                && car.make.matches(MJ13_MAKES) && car.engineL >= 1.2 && car.engineL <= 1.35;
+    }
+
+    static List<Item> defaults(Garage.Car car) {
+        List<Item> l = defaults(car == null ? null : car.fuel);
+        if (chainMj13(car)) {
+            for (int k = 0; k < l.size(); k++) {
+                if (l.get(k).key.equals("belt")) l.set(k, new Item("chain", "Цепь ГРМ (1.3 MultiJet — цепь, срока замены у Fiat нет; слушать на холодном пуске)", 0, 0));
+            }
+        }
+        return l;
+    }
+
     static List<Item> defaults(String fuel) {
         boolean diesel = fuel != null && fuel.startsWith("Дизель");
         boolean electric = fuel != null && fuel.startsWith("Электро");
@@ -116,7 +138,7 @@ final class ServicePlan {
 
     static Plan load(Context c, Garage.Car car) {
         Plan p = new Plan();
-        p.items.addAll(defaults(car.fuel));
+        p.items.addAll(defaults(car));
         String raw = c.getSharedPreferences("obd_service", Context.MODE_PRIVATE).getString("plan_" + car.id, "");
         if (raw.isEmpty()) return p;
         try {

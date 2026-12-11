@@ -10,8 +10,8 @@ android {
         applicationId 'pt.mkmedia.obdscanner'
         minSdk 24
         targetSdk 34
-        versionCode 47
-        versionName '3.12.2'
+        versionCode 48
+        versionName '3.12.3'
         // Журнал на компьютер в реальном времени (LiveRelay). Ключ открыт по решению владельца (06.12.2026):
         // им можно только дописать строки в журнал на компьютере (файл не больше 20 МБ). Новый ключ — тот же в settings.env кросспостера.
         buildConfigField 'String', 'LIVE_LOG_URL', '"https://crosspost.mkmedia.app/obd/live"'

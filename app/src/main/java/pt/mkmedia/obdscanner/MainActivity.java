@@ -3334,14 +3334,15 @@ public class MainActivity extends Activity {
                 c.addView(ui.listRow(st == 0 ? "!" : st == 1 ? "◔" : st == 2 ? "✓" : "○", st == 0 ? Ui.RED : st == 1 ? Ui.ORANGE : st == 2 ? Ui.GREEN : Ui.TEXT2,
                         it.name, it.status(plan.nowKm, now) + " · каждые " + every(it), () -> editServiceItem(car, plan, it)));
             }
-            TextView note = ui.text("Сроки по умолчанию — обычные. Сверьте их с сервисной книжкой своей машины и поправьте (нажмите на строку). "
+            TextView note = ui.text("Сроки по умолчанию — ориентир, их поставил ассистент, это не регламент марки. Сверьте с сервисной книжкой "
+                    + "своей машины (или у дилера по VIN) и поправьте (нажмите на строку). "
                     + "Напоминания видны здесь и на главном экране; уведомлений, когда приложение закрыто, нет.", 11.5f, Ui.TEXT2, false);
             note.setPadding(ui.dp(4), ui.dp(8), 0, 0);
             c.addView(note);
         }
         c.addView(ui.label("Сброс индикатора ТО"));
         c.addView(ui.listRow("🛢", Ui.ORANGE, "Сброс сервиса (масло / ТО)", make.isEmpty() ? "Выберите машину в гараже — покажу порядок для марки" : "Порядок для " + make,
-                () -> showText("Сброс сервиса" + (make.isEmpty() ? "" : " — " + make), ServiceGuide.serviceReset(make)
+                () -> showText("Сброс сервиса" + (make.isEmpty() ? "" : " — " + make), ServiceGuide.NOTE + ServiceGuide.serviceReset(make)
                         + "\n\nПочему не через разъём: команды электронного сброса у каждой марки свои и не публикуются. "
                         + "Записывать в приборку команды наугад нельзя — это может её испортить. Кнопками на приборке сброс безопасен.")));
     }

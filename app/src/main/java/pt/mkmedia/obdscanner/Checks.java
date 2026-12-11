@@ -63,6 +63,10 @@ final class Checks {
         return r;
     }
 
+    /** 3.12.3: пороги ниже без источника — сказано в приложении. */
+    static final String ODO_NOTE = "Пороги (расхождение 100 км, 300 км после отключения аккумулятора или стирания ошибок, 10 прогревов) — "
+            + "ориентир, их поставил ассистент, а не производитель.";
+
     static void judge(Mileage r) {
         r.warnings.clear();
         double mx = r.maxCurrent();
@@ -92,7 +96,7 @@ final class Checks {
             r.warnings.add("Ошибки стирали недавно: прогревов после этого — " + r.warmupsSinceClear + ".");
         }
         if (!r.warnings.isEmpty()) {
-            r.verdict = "⚠ Есть признаки, на которые стоит обратить внимание: " + r.warnings.size();
+            r.verdict = "⚠ Есть признаки, на которые стоит обратить внимание: " + r.warnings.size() + ". " + ODO_NOTE;
         } else if (r.current.isEmpty()) {
             r.verdict = "Пробег из блоков прочитать не удалось — для этой машины способ неизвестен.";
         } else {
@@ -186,9 +190,10 @@ final class Checks {
     static String hvVerdict(Hv h) {
         if (h.cells.isEmpty()) return h.summary.isEmpty() ? "Батарея не ответила." : "Ячейки не прочитаны — только общие показатели.";
         double rel = h.spread() / h.avg;
-        if (rel <= 0.02) return String.format(Locale.ROOT, "✓ Ячейки ровные: разброс %.2f В (%.1f %%).", h.spread(), rel * 100);
-        if (rel <= 0.05) return String.format(Locale.ROOT, "Небольшой разброс ячеек: %.2f В (%.1f %%) — стоит перепроверить под нагрузкой.", h.spread(), rel * 100);
-        return String.format(Locale.ROOT, "⚠ Большой разброс ячеек: %.2f В (%.1f %%) — возможна слабая ячейка/модуль.", h.spread(), rel * 100);
+        // 3.12.3: своих порогов (было 2 % / 5 %) нет — норму разброса задаёт блок батареи (у Toyota — ошибка P0A80, порог в документах
+        // не опубликован), поэтому только цифры; под нагрузкой разброс всегда больше, чем в покое.
+        return String.format(Locale.ROOT, "Разброс ячеек: %.2f В (%.1f %%). Оценку даёт сам блок батареи — если он считает разброс "
+                + "слишком большим, ставит ошибку (у Toyota — P0A80). Сравнивайте в покое; под нагрузкой разброс больше.", h.spread(), rel * 100);
     }
 
     static String hvReport(Hv h) {

@@ -82,6 +82,25 @@ public class RoadAndServiceTest {
     }
 
     @Test
+    public void chainOn13Multijet() {
+        Garage.Car doblo = new Garage.Car();
+        doblo.make = "Fiat";
+        doblo.fuel = "Дизель";
+        doblo.engineL = 1.3;
+        assertTrue(ServicePlan.defaults(doblo).stream().anyMatch(i -> i.key.equals("chain") && i.everyKm == 0 && i.everyMonths == 0));
+        assertTrue(ServicePlan.defaults(doblo).stream().noneMatch(i -> i.key.equals("belt")));
+        doblo.make = "Opel";   // Combo D / Corsa 1.3 CDTI — тот же мотор
+        assertTrue(ServicePlan.defaults(doblo).stream().anyMatch(i -> i.key.equals("chain")));
+        doblo.engineL = 1.6;   // 1.6 MultiJet — ремень
+        assertTrue(ServicePlan.defaults(doblo).stream().anyMatch(i -> i.key.equals("belt")));
+        doblo.engineL = 0;     // объём не указан — не знаем
+        assertTrue(ServicePlan.defaults(doblo).stream().anyMatch(i -> i.key.equals("belt")));
+        doblo.engineL = 1.3;
+        doblo.make = "Volkswagen";
+        assertTrue(ServicePlan.defaults(doblo).stream().anyMatch(i -> i.key.equals("belt")));
+    }
+
+    @Test
     public void serviceItems() {
         long now = System.currentTimeMillis();
         ServicePlan.Item oil = new ServicePlan.Item("oil", "Масло", 15000, 12);

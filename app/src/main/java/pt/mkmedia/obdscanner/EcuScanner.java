@@ -263,7 +263,7 @@ public final class EcuScanner {
                 for (long v : odoValues) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
                 if (mx - mn > 100) {
                     sb.append("⚠ Пробег в блоках НЕ совпадает: от ").append(mn).append(" до ").append(mx)
-                            .append(" км. Нужно разобраться, какой блок врёт.\n");
+                            .append(" км. Нужно разобраться, какой блок врёт. (Порог 100 км — ориентир ассистента.)\n");
                 } else {
                     sb.append("  Во всех блоках, где есть пробег, он совпадает.\n");
                 }
@@ -278,7 +278,7 @@ public final class EcuScanner {
                     .append(" км (").append(maxWhere).append(")\n");
             if (clusterKm > 0 && maxKm > clusterKm + 100) {
                 sb.append("⚠ Возможный признак скрутки: ошибка записана при пробеге БОЛЬШЕ, чем сейчас на приборке (на ")
-                        .append(maxKm - clusterKm).append(" км). Бывает и при замене приборки. Проверка новая — сверь с VCDS.\n");
+                        .append(maxKm - clusterKm).append(" км). Бывает и при замене приборки. Проверка новая — сверь с VCDS. (Порог 100 км — ориентир ассистента.)\n");
             } else if (clusterKm > 0) {
                 sb.append("  Противоречий с приборкой нет.\n");
             }
