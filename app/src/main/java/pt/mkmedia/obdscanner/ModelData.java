@@ -31,6 +31,7 @@ final class ModelData {
     static final class Sig {
         String id, name, path, unit, metric;
         int bix, len;
+        int supBix = -1;   // 3.11: бит «датчик есть» в ответе (у общих PID режима 01 — байт A); 0 — значения нет
         double mul = 1, div = 1, add = 0;
         Double min, max, nullmax, nullmin;
         boolean le, signed;
@@ -159,8 +160,31 @@ final class ModelData {
     static synchronized Model load(String file) throws IOException {
         Model cached = cache.get(file);
         if (cached != null) return cached;
+        Model m = parse(file, readEntry(file + ".json"));
+        cache.put(file, m);
+        return m;
+    }
+
+    /** 3.11: модель из отдельного файла ресурсов (не из obdb_models.zip), например общие показатели дизеля. */
+    static synchronized Model loadResource(String name) throws IOException {
+        Model cached = cache.get("res:" + name);
+        if (cached != null) return cached;
+        InputStream in = ModelData.class.getClassLoader().getResourceAsStream(name);
+        if (in == null) throw new IOException("нет файла " + name);
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        try (InputStream raw = in) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = raw.read(buf)) > 0) bo.write(buf, 0, n);
+        }
+        Model m = parse(name, bo.toByteArray());
+        cache.put("res:" + name, m);
+        return m;
+    }
+
+    private static Model parse(String file, byte[] json) throws IOException {
         try {
-            JSONObject o = new JSONObject(new String(readEntry(file + ".json"), "UTF-8"));
+            JSONObject o = new JSONObject(new String(json, "UTF-8"));
             Model m = new Model();
             m.make = o.optString("make");
             m.model = o.optString("model");
@@ -203,6 +227,7 @@ final class ModelData {
                     if (so.has("nn")) s.nullmin = so.getDouble("nn");
                     s.le = so.optInt("le", 0) == 1;
                     s.signed = so.optInt("sg", 0) == 1;
+                    s.supBix = so.optInt("sb", -1);
                     JSONObject mp = so.optJSONObject("map");
                     if (mp != null) {
                         s.map = new HashMap<>();
@@ -218,7 +243,6 @@ final class ModelData {
                 }
                 m.cmds.add(cmd);
             }
-            cache.put(file, m);
             return m;
         } catch (IOException e) {
             throw e;
@@ -239,7 +263,8 @@ final class ModelData {
                 {"millivolts", "мВ"}, {"kilowattHours", "кВт·ч"}, {"minutes", "мин"}, {"hours", "ч"}, {"kilowatts", "кВт"},
                 {"gramsPerSecond", "г/с"}, {"gravity", "g"}, {"watts", "Вт"}, {"ohms", "Ом"}, {"milliohms", "мОм"},
                 {"centimeters", "см"}, {"meters", "м"}, {"megaohms", "МОм"}, {"days", "дн"}, {"liters per hour", "л/ч"},
-                {"litersPerHour", "л/ч"}, {"pascal", "Па"}, {"grams", "г"}, {"kilograms", "кг"}, {"hertz", "Гц"}};
+                {"litersPerHour", "л/ч"}, {"pascal", "Па"}, {"grams", "г"}, {"kilograms", "кг"}, {"hertz", "Гц"},
+                {"milligramsPerStroke", "мг/такт"}};
         for (String[] x : u) UNITS.put(x[0], x[1]);
     }
 
@@ -257,6 +282,7 @@ final class ModelData {
     static Value decode(Sig s, List<Integer> data) {
         int need = s.bix + s.len;
         if (s.len <= 0 || s.len > 63 || data.size() * 8 < need) return null;
+        if (s.supBix >= 0 && (data.size() * 8 <= s.supBix || ((data.get(s.supBix / 8) >> (7 - s.supBix % 8)) & 1) == 0)) return null;
         long raw = 0;
         if (s.le && s.bix % 8 == 0 && s.len % 8 == 0) {
             for (int i = s.len / 8 - 1; i >= 0; i--) raw = (raw << 8) | data.get(s.bix / 8 + i);
@@ -309,15 +335,9 @@ final class ModelData {
         }
         List<Value> out = new ArrayList<>();
         if (need.isEmpty()) return out;
-        boolean prevLog = obd.logTraffic;
         Map<String, Integer> silent = new HashMap<>();   // блок не ответил 2 раза подряд — дальше его не спрашиваем
         try {
-            obd.logTraffic = false;
-            obd.send("ATH0", 1500);
-            obd.send("ATCAF1", 1000);
-            obd.send("ATST 64", 1000);
-            obd.send("ATFCSD 30 00 00", 1000);
-            obd.send("ATFCSM 1", 1000);
+            physicalMode(obd);
             String cur = "";
             int i = 0;
             for (Map.Entry<String, Command> e : need.entrySet()) {
@@ -325,9 +345,7 @@ final class ModelData {
                 Progress.set(stage, ++i, need.size());
                 if (silent.getOrDefault(c.h, 0) >= 2) continue;
                 if (!c.h.equals(cur)) {
-                    obd.send("ATSH " + c.h, 1000);
-                    obd.send("ATCRA " + c.r, 1000);
-                    obd.send("ATFCSH " + c.h, 1000);
+                    address(obd, c.h, c.r);
                     cur = c.h;
                 }
                 List<Integer> r = EcuScanner.udsRequest(obd, c.s + c.d, 2000);
@@ -346,18 +364,75 @@ final class ModelData {
                 }
             }
         } finally {
-            obd.logTraffic = prevLog;
-            try {
-                obd.send("ATFCSM 0", 500);
-                obd.send("ATST 32", 500);
-                obd.send("ATAR", 1500);
-                obd.send("ATSH 7DF", 1500);
-            } catch (IOException e) {
-                AppLog.log("Показатели модели: не удалось вернуть адаптер в обычный режим: " + e.getMessage());
-            }
+            normalMode(obd, "Показатели модели");
         }
         AppLog.log("Показатели модели " + m.file + " (" + stage + "): запросов " + need.size() + ", значений " + out.size());
         return out;
+    }
+
+    /** Адаптер — на запросы к одному блоку (без заголовков, длинные ответы целиком). */
+    static void physicalMode(ObdConnection obd) throws IOException {
+        obd.send("ATH0", 1500);
+        obd.send("ATCAF1", 1000);
+        obd.send("ATST 64", 1000);
+        obd.send("ATFCSD 30 00 00", 1000);
+        obd.send("ATFCSM 1", 1000);
+    }
+
+    /** 3.11: протокол до перехода на 29-битные адреса (чтобы вернуть его после чтения). */
+    private static final Map<ObdConnection, String> protoBefore = new java.util.WeakHashMap<>();
+
+    /**
+     * Запросы — блоку с адресом h, ответы — от r. 3.11: 29-битные адреса (Fiat и др.) в записи OBDb — h из 4 знаков
+     * («DA10» = 18 DA 10 F1), r — адрес блока («10» = ответ от 18 DA F1 10). Если машина на 11-битном CAN — на время чтения
+     * адаптер переключается на тот же CAN с 29-битными адресами (протокол 6 → 7, 8 → 9), потом возвращается.
+     */
+    static void address(ObdConnection obd, String h, String r) throws IOException {
+        if (h.length() == 4) {
+            String dpn = obd.send("ATDPN", 1000).replace(">", "").replaceAll("\\s", "").replace("A", "");
+            if (dpn.equals("6") || dpn.equals("8")) {
+                synchronized (protoBefore) {
+                    protoBefore.put(obd, dpn);
+                }
+                String to = dpn.equals("6") ? "7" : "9";
+                obd.send("ATSP" + to, 1000);
+                AppLog.log("29-битные адреса: протокол " + dpn + " → " + to + " на время чтения");
+            }
+            obd.send("ATCP 18", 1000);
+            obd.send("ATSH " + h + "F1", 1000);
+            obd.send("ATCRA 18" + h.substring(0, 2) + "F1" + r, 1000);
+            obd.send("ATFCSH 18" + h + "F1", 1000);
+            return;
+        }
+        restoreProto(obd);
+        obd.send("ATSH " + h, 1000);
+        obd.send("ATCRA " + r, 1000);
+        obd.send("ATFCSH " + h, 1000);
+    }
+
+    /** Вернуть протокол, который был до 29-битных адресов (если переключали). */
+    private static void restoreProto(ObdConnection obd) throws IOException {
+        String p;
+        synchronized (protoBefore) {
+            p = protoBefore.remove(obd);
+        }
+        if (p != null) {
+            obd.send("ATSP" + p, 1000);
+            AppLog.log("29-битные адреса: протокол снова " + p);
+        }
+    }
+
+    /** Вернуть адаптер в обычный режим (общий адрес 7DF). Не вышло — только в журнал. */
+    static void normalMode(ObdConnection obd, String who) {
+        try {
+            obd.send("ATFCSM 0", 500);
+            obd.send("ATST 32", 500);
+            restoreProto(obd);
+            obd.send("ATAR", 1500);
+            obd.send("ATSH 7DF", 1500);
+        } catch (IOException e) {
+            AppLog.log(who + ": не удалось вернуть адаптер в обычный режим: " + e.getMessage());
+        }
     }
 
     // ---------------- темы ----------------

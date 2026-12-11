@@ -30,7 +30,6 @@ public class ObdConnection {
     public boolean can = true;
     public boolean carResponding = false;
     /** Писать ли каждый запрос и ответ в журнал (в живых данных отключаем, чтобы не засорять). */
-    public volatile boolean logTraffic = true;
 
     /** Подключается и настраивает адаптер. */
     public void connect(BluetoothDevice device) throws IOException {
@@ -125,7 +124,7 @@ public class ObdConnection {
 
     public synchronized String send(String cmd, int timeoutMs) throws IOException {
         while (in.available() > 0) in.read();
-        if (logTraffic) AppLog.log("→ " + cmd);
+        AppLog.log("→ " + cmd);   // 3.11 (владелец: «всё, что приложение получило, — в журнал»): каждый запрос и ответ, всегда
         out.write((cmd + "\r").getBytes("US-ASCII"));
         out.flush();
         StringBuilder sb = new StringBuilder();
@@ -145,10 +144,8 @@ public class ObdConnection {
                 }
             }
         }
-        if (logTraffic) {
-            String resp = sb.toString().trim().replace("\r", " | ").replace("\n", " | ");
-            AppLog.log("← " + (resp.isEmpty() ? "(нет ответа)" : resp));
-        }
+        String resp = sb.toString().trim().replace("\r", " | ").replace("\n", " | ");
+        AppLog.log("← " + (resp.isEmpty() ? "(нет ответа за " + timeoutMs + " мс)" : resp));
         return sb.toString();
     }
 

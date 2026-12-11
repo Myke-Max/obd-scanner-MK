@@ -31,7 +31,6 @@ final class SimObd extends ObdConnection {
         transport = "без адаптера";
         can = true;
         carResponding = true;
-        logTraffic = false;
     }
 
     private double t() {
@@ -120,6 +119,16 @@ final class SimObd extends ObdConnection {
             case 0x5C: return hex((int) cool + 5 + 40);
             case 0x5E: { int x = (int) ((accel() ? 9.5 : v > 0 ? 5.2 : 0.7) * 20); return hex(x >> 8, x); }
             case 0xA6: { long x = 1234567; return hex((int) (x >> 24), (int) (x >> 16), (int) (x >> 8), (int) x); }
+            // 3.11: показатели дизеля (SAE J1979) — чтобы экран «Дизель и сажевый фильтр» работал на демо-машине
+            case 0x66: { int x = (int) ((r / 1000 * 6 + 2) * 32); return hex(0x01, x >> 8, x, 0, 0); }
+            case 0x69: return hex(0x07, 77, 71, 122, 0, 0, 0);
+            case 0x6D: { int cmd = (int) (300 + r / 20), act = cmd - 5; return hex(0x07, cmd >> 8, cmd, act >> 8, act, 80, 0, 0, 0, 0, 0); }
+            case 0x70: { int cmd = (int) ((accel() ? 180 : 101) * 32), act = (int) ((accel() ? 176 : 101) * 32); return hex(0x07, cmd >> 8, cmd, act >> 8, act, 0, 0, 0, 0, 0x02); }
+            case 0x7A: { int dp = (int) ((0.8 + r / 1000) * 100); return hex(0x07, dp >> 8, dp, 10200 >> 8, 10200, 10100 >> 8, 10100); }
+            case 0x7C: return hex(0x03, 2900 >> 8, 2900, 2700 >> 8, 2700, 0, 0, 0, 0);
+            case 0x7F: { long run = 4200L * 3600, idle = 900L * 3600;
+                return hex(0x03, (int) (run >> 24), (int) (run >> 16), (int) (run >> 8), (int) run, (int) (idle >> 24), (int) (idle >> 16), (int) (idle >> 8), (int) idle, 0, 0, 0, 0); }
+            case 0x8B: return hex(0x73, 0x00, 117, 410 >> 8, 410, 420 >> 8, 420);
             default: return null;
         }
     }
@@ -130,8 +139,32 @@ final class SimObd extends ObdConnection {
         return "4A00";
     }
 
+    /** 3.11: блок двигателя Fiat (Marelli) по 29-битному адресу 18DA10F1 — для экрана «Дизель» на демо-машине. */
+    private static String fiat(String c) {
+        switch (c) {
+            case "222001": return "622001" + hex(0x18, 0x08, 0xD3);         // 157 512,3 км
+            case "2218E4": return "6218E4" + hex(2621 >> 8, 2621);          // засорённость ~40 %
+            case "223807": return "623807" + hex(0, 1205 >> 8, 1205);      // 120,5 км после выжига
+            case "223809": return "623809" + hex(0, 45);                    // 450 км между выжигами
+            case "2218A4": return "6218A4" + hex(0, 120);
+            case "223912": return "623912" + hex(0, 115);
+            case "2218A5": return "6218A5" + hex(5);
+            case "2218AE": return "6218AE" + hex(0);
+            case "223813": return "623813" + hex(22937 >> 8, 22937);        // износ масла ~35 %
+            case "221009": return "621009" + hex(0, 0);
+            case "223800": return "623800" + hex(0, 30);                    // +0,30 мг/такт
+            case "223801": return "623801" + hex(0xFF, 0xEC);               // −0,20
+            case "223802": return "623802" + hex(0x01, 0x18);               // +2,80 — форсунка 3 «под подозрением»
+            case "223803": return "623803" + hex(0, 10);
+            case "221946": return "621946" + hex(6000 >> 8, 6000);          // 300 бар
+            case "221947": return "621947" + hex(5900 >> 8, 5900);
+            default: return "7F" + c.substring(0, 2) + "31";                // блок не знает этот показатель
+        }
+    }
+
     private String module(String c) {
         String h = header;
+        if (h.equals("DA10F1") && c.startsWith("22")) return fiat(c);
         // 3.4: пробег в нескольких блоках (123 456 км): стандарт UDS, Toyota 0103 (приборка/шлюз, единицы км), Toyota 21 28
         if (c.equals("22F4A6") && h.equals("7E0")) return "62F4A6" + "0012D687";
         if (c.equals("220103") && (h.equals("747") || h.equals("700"))) return "620103" + "01" + "01E240";

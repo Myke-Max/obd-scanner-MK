@@ -109,6 +109,11 @@ public class MainActivity extends Activity {
     private List<AllModules.Module> modules = null;   // 3.1: ошибки всех блоков (CAN)
     // 3.5: проверки при покупке (результаты держатся до переподключения — экраны и отчёт берут их отсюда)
     private Checks.Mileage mileage = null;
+    // 3.11: дизель — показатели одного чтения, выводы по этапам замеров, коротко для плитки
+    private Map<String, ModelData.Value> dieselOnce = null;
+    private final Map<String, List<DieselCheck.Finding>> dieselPhases = new java.util.LinkedHashMap<>();
+    private final Map<String, Double> dieselDp = new java.util.HashMap<>();
+    private String dieselShort = "";
     private Map<String, List<ModelData.Value>> condition = null;
     private Checks.Hv hv = null;
     private final Map<String, List<ModelData.Value>> sectionValues = new HashMap<>();
@@ -356,6 +361,8 @@ public class MainActivity extends Activity {
         c.addView(ui.pair(
                 ui.tile("🔋", "Аккумулятор и стартер", batteryText.isEmpty() ? "Напряжение, просадка и время прокрутки при пуске, зарядка" : batteryText, Ui.GREEN, () -> { if (needConnection()) go(this::batteryScreen); }),
                 ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
+        c.addView(ui.tile("🧯", "Дизель и сажевый фильтр", dieselShort.isEmpty() ? "Сажевый фильтр и выжиг, наддув, EGR, рампа, подсос воздуха, обороты холостого" : dieselShort,
+                Ui.ORANGE, () -> { if (needConnection()) go(this::dieselScreen); }), ui.matchTop(8));
 
         c.addView(ui.label("В дороге"));
         c.addView(ui.pair(
@@ -1848,12 +1855,10 @@ public class MainActivity extends Activity {
             AnomalyDetector detector = new AnomalyDetector();
             AlarmWatch alarms = new AlarmWatch();
             Set<String> seen = new HashSet<>();
-            boolean first = true;
             try {
                 while (liveRunning && screen == s && obd != null) {
                     Map<Integer, Double> vals = new HashMap<>();
                     StringBuilder text = new StringBuilder();
-                    obd.logTraffic = first;
                     for (int pid : pids) {
                         if (!liveRunning || screen != s) break;
                         List<Integer> d = ObdParser.findData(obd.send(String.format(Locale.ROOT, "01%02X", pid), 2000), 1, pid);
@@ -1870,7 +1875,6 @@ public class MainActivity extends Activity {
                             sparks.get(pid).add(fv);
                         });
                     }
-                    first = false;
                     TripLog.Recorder tr = trip;
                     if (tr != null) {
                         try {
@@ -1905,7 +1909,6 @@ public class MainActivity extends Activity {
                 connected = false;
                 toast("Связь с адаптером потеряна. Подключитесь заново.");
             } finally {
-                if (obd != null) obd.logTraffic = true;
                 ui(this::stopTrip);   // ушли с экрана или пропала связь — запись закрывается и сохраняется
             }
         });
@@ -2263,11 +2266,9 @@ public class MainActivity extends Activity {
         if (pids.size() % 2 == 1) row.addView(new View(this), Ui.weight(1));
         liveRunning = true;
         worker.submit(() -> {
-            boolean first = true;
             AlarmWatch alarms = new AlarmWatch();
             try {
                 while (liveRunning && screen == s && obd != null) {
-                    obd.logTraffic = first;
                     Map<Integer, Double> vals = new HashMap<>();
                     for (int pid : pids) {
                         if (!liveRunning || screen != s) break;
@@ -2277,15 +2278,12 @@ public class MainActivity extends Activity {
                             vals.put(pid, v);
                         }
                     }
-                    first = false;
                     alarms.tick(s, vals, alarmCard, alarmTv[0]);
                 }
             } catch (IOException e) {
                 AppLog.logError("приборы", e);
                 connected = false;
                 toast("Связь с адаптером потеряна. Подключитесь заново.");
-            } finally {
-                if (obd != null) obd.logTraffic = true;
             }
         });
     }
@@ -3460,7 +3458,6 @@ public class MainActivity extends Activity {
         liveRunning = true;
         worker.submit(() -> {
             try {
-                obd.logTraffic = false;
                 while (liveRunning && screen == s && obd != null) {
                     double v = readVolt();
                     String txt = Double.isNaN(v) ? "—" : String.format(Locale.ROOT, "%.2f В", v);
@@ -3508,10 +3505,158 @@ public class MainActivity extends Activity {
                 connected = false;
                 toast("Связь с адаптером потеряна.");
             } catch (InterruptedException ignored) {
-            } finally {
-                if (obd != null) obd.logTraffic = true;
             }
         });
+    }
+
+    /** 3.11: пробег для сравнения с часами работы двигателя — наибольший из прочитанных блоками, иначе 0. */
+    private double dieselKm() {
+        double km = 0;
+        if (mileage != null) for (Odometer.Reading r : mileage.current) km = Math.max(km, r.km);
+        return km;
+    }
+
+    private void dieselFindings(LinearLayout card, List<DieselCheck.Finding> fs) {
+        card.removeAllViews();
+        for (DieselCheck.Finding f : fs) {
+            int col = f.state == DieselCheck.WARN || f.state == DieselCheck.BAD ? Ui.ORANGE : f.state == DieselCheck.OK ? Ui.GREEN : Ui.TEXT;
+            String mark = f.state == DieselCheck.WARN || f.state == DieselCheck.BAD ? "⚠ " : f.state == DieselCheck.OK ? "✓ " : "• ";
+            TextView t = ui.text(mark + f.text, 13.5f, col, false);
+            t.setPadding(0, ui.dp(4), 0, ui.dp(4));
+            card.addView(t);
+        }
+    }
+
+    /** 3.11 (владелец, Fiat Doblò 1.3 MJ 2019): сажевый фильтр, выжиг, наддув, EGR, рампа, подсос воздуха, обороты холостого. */
+    private void dieselScreen() {
+        LinearLayout c = page("Дизель и сажевый фильтр", dieselOnce != null ? "Обновить" : null, () -> { dieselOnce = null; refresh(); });
+        final int s = screen;
+        if (adapterBlocks(c)) return;
+        if (kline()) {
+            c.addView(klineCard("Проверка дизеля"));
+            return;
+        }
+        TextView intro = ui.text("Общие показатели дизеля по стандарту OBD — их отдаёт блок двигателя любой марки, если поддерживает (машины Евро-6 — чаще всего). "
+                + "У Fiat, Alfa Romeo и Lancia — ещё заводские показатели блока двигателя Marelli (засорённость фильтра, выжиги, пробег в блоке, поправки форсунок, износ масла). "
+                + "Чего машина не отдаёт, того здесь нет. Двигатель лучше прогреть (вентилятор хоть раз включился).", 12.5f, Ui.TEXT2, false);
+        intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+        c.addView(intro);
+        if (dieselOnce == null) {
+            LinearLayout prog = progressCard(s, "Читаю показатели дизеля…");
+            c.addView(prog);
+            screenTask(s, c, prog, "Показатели дизеля не прочитаны", () -> {
+                Map<String, ModelData.Value> r = DieselCheck.read(obd, DieselCheck.isFiat(carMake(), lastVin));
+                ui(() -> {
+                    dieselOnce = r;
+                    dieselShort = r.isEmpty() ? "Машина не отдаёт показатели дизеля по стандарту" : "Прочитано показателей: " + r.size();
+                    if (screen == s) refresh();
+                });
+            });
+            return;
+        }
+        if (dieselOnce.isEmpty()) {
+            c.addView(emptyCard("📭", "Машина не отдала показатели дизеля", "Блок двигателя не отвечает на стандартные запросы сажевого фильтра, наддува и EGR "
+                    + "(бывает у машин до Евро-6 и у некоторых марок). Ошибки, пробег и живые данные — в своих разделах.", null, null));
+        } else {
+            c.addView(ui.label("Итог"));
+            LinearLayout sum = ui.card();
+            dieselFindings(sum, DieselCheck.analyze(dieselOnce, dieselKm()));
+            if (sum.getChildCount() == 0) sum.addView(ui.text("Выводов по одному чтению нет — смотрите показатели и замеры ниже.", 13f, Ui.TEXT2, false));
+            c.addView(sum);
+            LinearLayout std = ui.card(), fiat = ui.card();
+            for (ModelData.Value v : dieselOnce.values()) (DieselCheck.isFiatValue(v) ? fiat : std).addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
+            if (fiat.getChildCount() > 0) {
+                c.addView(ui.label("Fiat: заводские показатели блока двигателя"));
+                c.addView(fiat);
+            }
+            if (std.getChildCount() > 0) {
+                c.addView(ui.label("Показатели по стандарту OBD"));
+                c.addView(std);
+            }
+        }
+        c.addView(ui.label("Замеры"));
+        TextView how = ui.text("1) «Холостой» — двигатель прогрет, нейтраль, ничего не нажимать.\n2) «2500 об/мин» — на нейтрали держите педалью 2500 об/мин.\n"
+                + "3) «В движении» — 2–3 разгона на 2-3 передаче. Телефон держит пассажир или он на держателе: за рулём не смотрите в телефон.\n"
+                + "Приложение само ждёт нужных оборотов и делает замеры — следите за строкой состояния.", 12.5f, Ui.TEXT2, false);
+        how.setPadding(ui.dp(4), 0, 0, ui.dp(8));
+        c.addView(how);
+        TextView status = ui.text("", 13.5f, Ui.PRIMARY, true);
+        c.addView(status);
+        LinearLayout res = ui.card();
+        List<DieselCheck.Finding> shown = new ArrayList<>();
+        for (List<DieselCheck.Finding> l : dieselPhases.values()) shown.addAll(l);
+        DieselCheck.Finding cmp = DieselCheck.dpfCompare(dieselDp.getOrDefault(DieselCheck.IDLE, Double.NaN), dieselDp.getOrDefault(DieselCheck.HIGH, Double.NaN));
+        if (cmp != null) shown.add(cmp);
+        if (shown.isEmpty()) res.addView(ui.text("Замеров ещё не было.", 13f, Ui.TEXT2, false));
+        else dieselFindings(res, shown);
+        final boolean[] busy = {false};
+        String[][] phases = {{DieselCheck.IDLE, "▶  Холостой (20 с)", "20"}, {DieselCheck.HIGH, "▶  2500 об/мин (15 с)", "15"}, {DieselCheck.DRIVE, "▶  В движении (60 с)", "60"}};
+        for (String[] ph : phases) {
+            c.addView(ui.button(ph[1], Ui.GREEN, false, () -> {
+                if (busy[0]) return;
+                busy[0] = true;
+                final String phase = ph[0];
+                final int secs = Integer.parseInt(ph[2]);
+                liveRunning = false;
+                worker.submit(() -> {
+                    DieselCheck.Session ses = null;
+                    try {
+                        ses = new DieselCheck.Session(obd);
+                        List<DieselCheck.Sample> got = new ArrayList<>();
+                        long waitEnd = System.currentTimeMillis() + 90000;   // ждать нужных оборотов — до 1,5 минуты
+                        long end = 0;
+                        while (screen == s && System.currentTimeMillis() < waitEnd) {
+                            DieselCheck.Sample quick = ses.sample(false);
+                            boolean fit = DieselCheck.fits(phase, quick);
+                            if (fit && end == 0) end = System.currentTimeMillis() + secs * 1000L;
+                            if (end > 0 && System.currentTimeMillis() > end) break;
+                            String rpmTxt = Double.isNaN(quick.rpm) ? "—" : String.format(Locale.ROOT, "%.0f", quick.rpm);
+                            if (fit) {
+                                got.add(ses.sample(true));
+                                long left = Math.max(0, (end - System.currentTimeMillis()) / 1000);
+                                String st = String.format(Locale.ROOT, "Замер: %s об/мин · замеров %d · ещё %d с", rpmTxt, got.size(), left);
+                                onScreen(s, () -> status.setText(st));
+                            } else {
+                                String need = DieselCheck.IDLE.equals(phase) ? "холостой 500–1000 об/мин, машина стоит"
+                                        : DieselCheck.HIGH.equals(phase) ? "держите 2200–2800 об/мин на нейтрали" : "заведите двигатель";
+                                String st = "Жду: " + need + " (сейчас " + rpmTxt + " об/мин)";
+                                onScreen(s, () -> status.setText(st));
+                                Thread.sleep(300);
+                            }
+                        }
+                        List<DieselCheck.Finding> fs = DieselCheck.analyzePhase(phase, got, dieselEngineL());
+                        double dp = 0;
+                        int n = 0;
+                        for (DieselCheck.Sample x : got) if (!Double.isNaN(x.dpfDp)) { dp += x.dpfDp; n++; }
+                        final double dpAvg = n == 0 ? Double.NaN : dp / n;
+                        AppLog.log("Дизель, этап " + phase + ": замеров " + got.size() + ", выводов " + fs.size());
+                        ui(() -> {
+                            dieselPhases.put(phase, fs);
+                            if (!Double.isNaN(dpAvg)) dieselDp.put(phase, dpAvg);
+                            if (screen == s) refresh();
+                        });
+                    } catch (IOException e) {
+                        AppLog.logError("дизель: замеры", e);
+                        connected = false;
+                        toast("Связь с адаптером потеряна.");
+                    } catch (InterruptedException ignored) {
+                    } finally {
+                        if (ses != null) ses.close();
+                        busy[0] = false;
+                    }
+                });
+            }), ui.matchTop(8));
+        }
+        c.addView(res, ui.matchTop(12));
+        TextView src = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Пороги в выводах — ориентиры, не заводские нормы вашей машины.", 11f, Ui.TEXT2, false);
+        src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(src);
+    }
+
+    /** Объём двигателя (л) машины из гаража; 0 — не указан. */
+    private double dieselEngineL() {
+        Garage.Car car = car();
+        return demoMode ? 1.8 : car != null ? car.engineL : 0;
     }
 
     private void mode06Screen() {
@@ -3583,7 +3728,6 @@ public class MainActivity extends Activity {
         liveRunning = true;
         worker.submit(() -> {
             try {
-                obd.logTraffic = false;
                 boolean armed = false, running = false;
                 long t0 = 0;
                 double t60 = 0;
@@ -3635,8 +3779,6 @@ public class MainActivity extends Activity {
                 AppLog.logError("разгон", e);
                 connected = false;
                 toast("Связь с адаптером потеряна.");
-            } finally {
-                if (obd != null) obd.logTraffic = true;
             }
         });
     }
@@ -3704,6 +3846,11 @@ public class MainActivity extends Activity {
         if (condition != null) sb.append("\n").append(Checks.conditionReport(condition));
         if (hv != null) sb.append("\n").append(Checks.hvReport(hv));
         if (engineFindings != null) sb.append("\n").append(EngineTest.report(engineFindings));
+        if (dieselOnce != null) {
+            List<DieselCheck.Finding> all = new ArrayList<>(DieselCheck.analyze(dieselOnce, dieselKm()));
+            for (List<DieselCheck.Finding> l : dieselPhases.values()) all.addAll(l);
+            sb.append("\n").append(DieselCheck.report(dieselOnce, all));
+        }
         if (!batteryText.isEmpty()) sb.append("\nАККУМУЛЯТОР И СТАРТЕР: ").append(BuyerReport.mark(batteryState)).append(" ").append(batteryText).append("\n");
         if (obd != null && obd.info != null && !demoMode) sb.append("\nАдаптер: ").append(obd.info.name()).append(" (").append(obd.transport).append(")\n");
         return sb.toString();
@@ -3851,13 +3998,14 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Отмена", null).show();
     }
 
+    /** 3.11: весь журнал — файлом (раньше — последние 60 000 символов текстом, остальное терялось). */
     private void shareLog() {
-        String text = "ЖУРНАЛ OBD СКАНЕРА\n\n" + AppLog.read(60000);
-        Intent i = new Intent(Intent.ACTION_SEND);
-        i.setType("text/plain");
-        i.putExtra(Intent.EXTRA_SUBJECT, "Журнал OBD Сканер");
-        i.putExtra(Intent.EXTRA_TEXT, text);
-        startActivity(Intent.createChooser(i, "Отправить журнал"));
+        try {
+            shareFile(AppLog.copyForShare(getCacheDir()), "text/plain", "Журнал OBD Сканер");
+        } catch (IOException e) {
+            AppLog.logError("журнал файлом", e);
+            toast("Журнал не сохранился в файл: " + e.getMessage());
+        }
     }
 
     @Override

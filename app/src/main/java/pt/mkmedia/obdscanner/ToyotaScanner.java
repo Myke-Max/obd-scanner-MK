@@ -39,10 +39,8 @@ public final class ToyotaScanner {
         // значение → где встретилось («7C0 21 01, байт 5»)
         Map<Long, List<String>> found = new LinkedHashMap<>();
         int answers = 0;
-        boolean prevLog = obd.logTraffic;
         AppLog.log("Toyota: начинаю опрос блоков (только чтение)");
         try {
-            obd.logTraffic = false; // сотни запросов — в журнал пишем только ответы блоков
             obd.send("ATH0", 1500);
             obd.send("ATCAF1", 1000);
             obd.send("ATAT 1", 1000);
@@ -87,7 +85,6 @@ public final class ToyotaScanner {
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
         } finally {
             Progress.outer = null;
-            obd.logTraffic = prevLog;
             try {
                 obd.send("ATFCSM 0", 500);
                 obd.send("ATAR", 1500);
@@ -248,13 +245,11 @@ public final class ToyotaScanner {
         Map<Long, List<String>> found = new LinkedHashMap<>();
         near.clear();
         int answers = 0;
-        boolean prevLog = obd.logTraffic;
         String proto = "";
         AppLog.log("K-line: начинаю опрос блоков (только чтение)");
         try {
             proto = obd.send("ATDPN", 1500).replace(">", "").replaceAll("\\s", "").replace("A", "");
             AppLog.log("K-line: протокол до опроса " + proto);
-            obd.logTraffic = false;
             obd.send("ATH0", 1500);
 
             // 1. Двигатель на своём протоколе
@@ -288,7 +283,6 @@ public final class ToyotaScanner {
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
         } finally {
             Progress.outer = null;
-            obd.logTraffic = prevLog;
             try {
                 obd.send("ATST 32", 1000);
                 obd.send("ATSH 68 6A F1", 1500);

@@ -201,9 +201,7 @@ final class Odometer {
     /** Прочитать пробег из всех блоков, где способ известен. Только CAN. */
     static List<Reading> readAll(ObdConnection obd, String make, String model) throws IOException {
         List<Reading> out = new ArrayList<>();
-        boolean prevLog = obd.logTraffic;
         try {
-            obd.logTraffic = false;
             obd.send("ATH0", 1500);
             obd.send("ATCAF1", 1000);
             obd.send("ATST 64", 1000);
@@ -264,7 +262,6 @@ final class Odometer {
                 out.add(new Reading(c.h, nameRu(c.n), "база OBDb", km, note.toString()));
             }
         } finally {
-            obd.logTraffic = prevLog;
             try {
                 obd.send("ATFCSM 0", 500);
                 obd.send("ATST 32", 500);

@@ -118,10 +118,8 @@ final class AllModules {
         for (DdtProjects.Ecu e : ddt) if (have.add(e.tx + ":" + e.rx)) pairs.add(new int[]{e.tx, e.rx});
         if (!ddt.isEmpty()) AppLog.log("Все блоки: + адреса DDT4All для " + make + " " + model + ": " + ddt.size());
         List<Module> found = new ArrayList<>();
-        boolean prevLog = obd.logTraffic;
         AppLog.log("Все блоки: начинаю поиск, адресов " + pairs.size());
         try {
-            obd.logTraffic = false;
             prepare(obd);
             obd.send("ATST 19", 1000); // ~100 мс — для поиска
             for (int i = 0; i < pairs.size(); i++) {
@@ -146,7 +144,6 @@ final class AllModules {
                 AppLog.log("Все блоки: " + m.id() + " «" + m.title() + "» ошибок " + m.faults.size() + (m.kwp ? " (KWP)" : ""));
             }
         } finally {
-            obd.logTraffic = prevLog;
             restore(obd);
         }
         List<String> codes = new ArrayList<>();

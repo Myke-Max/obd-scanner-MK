@@ -18,8 +18,10 @@ public final class AppLog {
     private AppLog() {}
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    private static final long MAX_BYTES = 200 * 1024;
-    private static final long KEEP_BYTES = 100 * 1024;
+    // 3.11 (владелец: «всё, что приложение получило, — в журнал»): каждый запрос и ответ адаптера — это много; держим до 8 МБ,
+    // при запуске обрезаем до последних 4 МБ (примерно час работы с живыми данными)
+    private static final long MAX_BYTES = 8L * 1024 * 1024;
+    private static final long KEEP_BYTES = 4L * 1024 * 1024;
 
     private static File logFile;
     private static File crashFlag;
@@ -88,6 +90,21 @@ public final class AppLog {
         StringWriter sw = new StringWriter();
         t.printStackTrace(new PrintWriter(sw));
         log("ОШИБКА (" + where + "): " + sw);
+    }
+
+    /** 3.11: копия всего журнала файлом для отправки (Telegram, почта) — в папке, которую отдаёт FileProvider. */
+    public static synchronized File copyForShare(File cacheDir) throws IOException {
+        File dir = new File(cacheDir, "reports");
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("не создалась папка " + dir);
+        File out = new File(dir, "obd_journal_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.ROOT).format(new Date()) + ".txt");
+        FileOutputStream o = new FileOutputStream(out, false);
+        try {
+            o.write(("ЖУРНАЛ OBD СКАНЕРА\n\n").getBytes(UTF8));
+            if (logFile != null && logFile.exists()) o.write(readBytes(logFile));
+        } finally {
+            o.close();
+        }
+        return out;
     }
 
     /** Последние maxChars символов журнала. */
