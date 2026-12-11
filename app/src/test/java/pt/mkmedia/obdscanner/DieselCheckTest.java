@@ -86,8 +86,8 @@ public class DieselCheckTest {
         assertTrue("часы работы и средняя скорость", hours);
         boolean odoOk = false, inj3 = false, soot = false;
         for (DieselCheck.Finding x : f) {
-            if (x.state == DieselCheck.OK && x.text.startsWith("Пробег в блоке двигателя 157512 км — совпадает")) odoOk = true;
-            if (x.state == DieselCheck.WARN && x.text.contains("У цилиндра 3 поправка +2.80")) inj3 = true;
+            if (x.state == DieselCheck.INFO && x.text.startsWith("Пробег в блоке двигателя 157512 км, в других блоках/приборке — 157428 км (разница 84 км)")) odoOk = true;
+            if (x.state == DieselCheck.WARN && x.text.contains("У цилиндра 3 поправка +2.80") && x.text.contains("от −2 до +2")) inj3 = true;
             if (x.state == DieselCheck.OK && x.text.startsWith("Сажевый фильтр засорён на 40 %")) soot = true;
         }
         assertTrue("пробег блока двигателя", odoOk);
@@ -95,7 +95,7 @@ public class DieselCheckTest {
         assertTrue("засорённость", soot);
         // пробег в блоке сильно расходится с приборкой
         boolean odoWarn = false;
-        for (DieselCheck.Finding x : DieselCheck.analyzeFiat(m, 98000)) if (x.state == DieselCheck.WARN && x.text.contains("разница 59512 км")) odoWarn = true;
+        for (DieselCheck.Finding x : DieselCheck.analyzeFiat(m, 98000)) if (x.text.contains("разница 59512 км")) odoWarn = true;
         assertTrue(odoWarn);
         // без Fiat — заводские не спрашиваем
         assertFalse(DieselCheck.read(new SimObd(), false).containsKey("FIAT_ODO"));
@@ -127,53 +127,28 @@ public class DieselCheckTest {
         return x;
     }
 
+    /** 3.12: замеры — цифры и код ошибки блока, без собственных порогов. */
     @Test
-    public void idleHuntingAndRail() {
+    public void phaseNumbersWithoutOwnThresholds() {
         List<DieselCheck.Sample> l = Arrays.asList(s(780, 30000, 26000), s(840, 30000, 26500), s(760, 30000, 26000), s(850, 30000, 26200), s(790, 30000, 26100));
-        List<DieselCheck.Finding> f = DieselCheck.analyzePhase(DieselCheck.IDLE, l, 1.25);
-        assertEquals(DieselCheck.WARN, f.get(0).state);              // обороты плавают
-        assertTrue(f.get(0).text.contains("Плавают"));
-        assertEquals(DieselCheck.WARN, f.get(1).state);              // рампа −13 %
-        List<DieselCheck.Sample> ok = Arrays.asList(s(800, 30000, 29800), s(805, 30000, 30100), s(798, 30000, 29900), s(802, 30000, 30000));
-        List<DieselCheck.Finding> g = DieselCheck.analyzePhase(DieselCheck.IDLE, ok, 1.25);
-        assertEquals(DieselCheck.OK, g.get(0).state);
-        assertEquals(DieselCheck.OK, g.get(1).state);
-    }
-
-    @Test
-    public void airLeakByMaf() {
-        // 1,25 л, 2500 об/мин, MAP 100 кПа, 20 °C: расчётный ≈ 1,19 г/л × 1,25 × 20,8 × 0,85 ≈ 26 г/с
-        double exp = DieselCheck.expectedMaf(2500, 1.25, 100, 20);
-        assertEquals(26.3, exp, 0.5);
-        List<DieselCheck.Sample> l = new ArrayList<>();
-        for (int i = 0; i < 5; i++) {
-            DieselCheck.Sample x = s(2500, Double.NaN, Double.NaN);
-            x.map = 100; x.iat = 20; x.maf = 15; x.egrCmd = 0;
-            l.add(x);
-        }
-        boolean leak = false;
-        for (DieselCheck.Finding f : DieselCheck.analyzePhase(DieselCheck.HIGH, l, 1.25))
-            if (f.state == DieselCheck.WARN && f.text.contains("подсос воздуха")) leak = true;
-        assertTrue(leak);
-        for (DieselCheck.Sample x : l) x.egrCmd = 40;               // EGR открыт — не сравниваем
-        for (DieselCheck.Finding f : DieselCheck.analyzePhase(DieselCheck.HIGH, l, 1.25)) assertFalse(f.text.contains("подсос воздуха после"));
-    }
-
-    @Test
-    public void underBoostWhileDriving() {
-        List<DieselCheck.Sample> l = new ArrayList<>();
+        List<DieselCheck.Finding> f = DieselCheck.analyzePhase(DieselCheck.IDLE, l);
+        assertTrue(f.get(0).text, f.get(0).text.startsWith("Обороты холостого: в среднем 804, от 760 до 850"));
+        assertTrue(f.get(1).text, f.get(1).text.contains("команда блока 300 бар, фактически 262 бар (-12.8 %)") && f.get(1).text.contains("P0087"));
+        for (DieselCheck.Finding x : f) assertEquals(x.text, DieselCheck.INFO, x.state);
+        List<DieselCheck.Sample> d = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
-            DieselCheck.Sample x = s(2400, Double.NaN, Double.NaN);
-            x.speed = 50; x.boostCmd = 200; x.boostAct = 160;
-            l.add(x);
+            DieselCheck.Sample x = s(2400 + i * 10, Double.NaN, Double.NaN);
+            x.speed = 50; x.boostCmd = 200; x.boostAct = 160 + i;
+            x.maf = 30; x.map = 180; x.iat = 25;
+            d.add(x);
         }
-        boolean warn = false;
-        for (DieselCheck.Finding f : DieselCheck.analyzePhase(DieselCheck.DRIVE, l, 1.25))
-            if (f.state == DieselCheck.WARN && f.text.contains("утечка во впуске")) warn = true;
-        assertTrue(warn);
+        String all = "";
+        for (DieselCheck.Finding x : DieselCheck.analyzePhase(DieselCheck.DRIVE, d)) all += x.text + "\n";
+        assertTrue(all, all.contains("наибольшая нехватка до команды блока — 40 кПа (при 2400 об/мин)") && all.contains("P0299"));
+        assertTrue(all, all.contains("Расход воздуха в движении: 30.0 г/с, давление во впуске 180 кПа, воздух 25 °C") && all.contains("P0100"));
         assertTrue(DieselCheck.fits(DieselCheck.HIGH, s(2500, 0, 0)));
         assertFalse(DieselCheck.fits(DieselCheck.IDLE, s(2500, 0, 0)));
-        assertEquals(DieselCheck.WARN, DieselCheck.dpfCompare(3.0, 2.0).state);
-        assertEquals(DieselCheck.INFO, DieselCheck.dpfCompare(1.0, 4.0).state);
+        assertTrue(DieselCheck.dpfCompare(1.2, 6.0).text.contains("холостой 12 мбар, 2500 об/мин 60 мбар"));
+        assertNull(DieselCheck.dpfCompare(Double.NaN, 1));
     }
 }

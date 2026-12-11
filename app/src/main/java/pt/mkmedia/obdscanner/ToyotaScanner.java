@@ -44,9 +44,7 @@ public final class ToyotaScanner {
             obd.send("ATH0", 1500);
             obd.send("ATCAF1", 1000);
             obd.send("ATAT 1", 1000);
-            obd.send("ATST 32", 1000); // ~200 мс ожидания ответа
-            obd.send("ATFCSD 30 00 00", 1000);
-            obd.send("ATFCSM 1", 1000);
+            obd.send("ATST 32", 1000); // ~200 мс ожидания ответа; управление потоком — в select (ModelData.flowControl)
 
             // 1. Какие блоки отвечают: запросы 700–7E7 (ответ = запрос + 8)
             for (int hi = 0x70; hi <= 0x7E; hi++) {
@@ -383,7 +381,7 @@ public final class ToyotaScanner {
         String tx = hex3(req);
         obd.send("ATSH " + tx, 1000);
         obd.send("ATCRA " + hex3(req + 8), 1000);
-        obd.send("ATFCSH " + tx, 1000);
+        ModelData.flowControl(obd, tx);   // 3.12: FC SH → FC SD → FC SM 1, как в документации ELM327
     }
 
     /** Сколько разных блоков среди мест «7C0 21 01, байт 5». */

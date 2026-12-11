@@ -3639,7 +3639,7 @@ public class MainActivity extends Activity {
                                 Thread.sleep(300);
                             }
                         }
-                        List<DieselCheck.Finding> fs = DieselCheck.analyzePhase(phase, got, dieselEngineL());
+                        List<DieselCheck.Finding> fs = DieselCheck.analyzePhase(phase, got);
                         double dp = 0;
                         int n = 0;
                         for (DieselCheck.Sample x : got) if (!Double.isNaN(x.dpfDp)) { dp += x.dpfDp; n++; }
@@ -3663,15 +3663,9 @@ public class MainActivity extends Activity {
             }), ui.matchTop(8));
         }
         c.addView(res, ui.matchTop(12));
-        TextView src = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Пороги в выводах — ориентиры, не заводские нормы вашей машины.", 11f, Ui.TEXT2, false);
+        TextView src = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Оценки ⚠/✓ — только там, где есть источник (он назван); остальное — цифры машины и код ошибки, который ставит сам блок.", 11f, Ui.TEXT2, false);
         src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(src);
-    }
-
-    /** Объём двигателя (л) машины из гаража; 0 — не указан. */
-    private double dieselEngineL() {
-        Garage.Car car = car();
-        return demoMode ? 1.8 : car != null ? car.engineL : 0;
     }
 
     private void mode06Screen() {

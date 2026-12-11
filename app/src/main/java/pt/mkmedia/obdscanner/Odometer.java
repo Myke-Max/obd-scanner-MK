@@ -70,8 +70,8 @@ final class Odometer {
             {"Toyota", "Lexus", "Scion"}, {"Hyundai", "Kia", "Genesis"}, {"Nissan", "Infiniti"},
             {"Renault", "Dacia"}, {"Peugeot", "Citroën", "DS", "Opel"}, {"Chrysler", "Dodge", "Jeep", "RAM"},
             {"Ford", "Lincoln"}, {"Jaguar", "Land Rover"}, {"Volvo", "Polestar"},
-            // 3.12 (владелец: «база подходит к другим моделям — применяй»): Abarth и Lancia Ypsilon — на платформе Fiat,
-            // Alfa Romeo — та же группа; у Fiat блоки на 29-битных адресах, команды пробега Fiat пробуются и у них
+            // 3.12 (владелец: «база подходит к другим моделям — применяй»): основание — Abarth 500 = Fiat 500, Lancia Ypsilon (846)
+            // на платформе Fiat 500 (Википедия); у Alfa Romeo MiTo в OBDb те же запросы блока двигателя Fiat (DA10 22 2001, 22 18E4)
             {"Fiat", "Abarth", "Lancia", "Alfa Romeo"},
     };
 
@@ -217,9 +217,7 @@ final class Odometer {
         try {
             obd.send("ATH0", 1500);
             obd.send("ATCAF1", 1000);
-            obd.send("ATST 64", 1000);
-            obd.send("ATFCSD 30 00 00", 1000);
-            obd.send("ATFCSM 1", 1000);
+            obd.send("ATST 64", 1000);   // управление потоком — при выборе блока (ModelData.address)
             // 1) стандарт: 01 A6 и UDS 22 F4A6 у блоков 7E0–7E7
             for (int i = 0; i < 8; i++) {
                 String tx = String.format(Locale.ROOT, "7E%X", i), rx = String.format(Locale.ROOT, "7E%X", 8 + i);

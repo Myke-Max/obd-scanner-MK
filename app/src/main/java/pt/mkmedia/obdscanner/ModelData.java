@@ -180,12 +180,14 @@ final class ModelData {
 
     /**
      * 3.12: машины-близнецы (одна машина под разными марками): {марка, модель, год с, год по (0 — любой), марка-источник, основание}.
-     * Только то, что известно точно; год у Opel Combo обязателен — Combo C (до 2011) и Combo E (с 2018) другие машины.
+     * Источники (Википедия): Opel Combo — «based on the Fiat Doblò», третье поколение — Tofaş, январь 2012 – декабрь 2018 (и Vauxhall
+     * Combo); Ram ProMaster City — «a rebadged version of the Fiat Doblò produced between 2015 and 2022» (тип 636). Год обязателен:
+     * Combo C (до 2011) и Combo E (с 2018) — другие машины.
      */
     static final String[][] TWINS = {
             {"Opel", "Combo", "2012", "2018", "Fiat", "Opel Combo D (2012–2018) — это Fiat Doblò (263), выпуск Fiat в Турции"},
             {"Vauxhall", "Combo", "2012", "2018", "Fiat", "Vauxhall Combo D (2012–2018) — это Fiat Doblò (263)"},
-            {"RAM", "ProMaster City", "0", "0", "Fiat", "Ram ProMaster City — это Fiat Doblò (263) для США"},
+            {"RAM", "ProMaster City", "2015", "2022", "Fiat", "Ram ProMaster City (2015–2022) — американская версия Fiat Doblò (тип 636)"},
     };
 
     static String[] twinOf(String make, String model, int year) {
@@ -423,8 +425,9 @@ final class ModelData {
                 }
                 List<Integer> r = EcuScanner.udsRequest(obd, c.s + c.d, 2000);
                 if (r == null) {
-                    // 3.11: в режиме 01 блок по стандарту МОЛЧИТ на показатели, которых у него нет (отказа не шлёт) —
-                    // это не «блок не отвечает»; иначе после двух неподдерживаемых PID пропускались бы все следующие
+                    // 3.11: в режиме 01 на показатель, которого у блока нет, адаптер пишет NO DATA (документация ELM327: «no
+                    // messages found»), а не все машины поддерживают все PID (OBD-II PIDs). Это не «блок не отвечает»: иначе после
+                    // двух неподдерживаемых PID пропускались бы все следующие (так терялись показатели сажевого фильтра)
                     if (!c.s.equals("01")) silent.merge(c.h, 1, Integer::sum);
                     continue;
                 }
@@ -453,9 +456,15 @@ final class ModelData {
         obd.send("ATH0", 1500);
         obd.send("ATCAF1", 1000);
         obd.send("ATST 64", 1000);
-        obd.send("ATFCSD 30 00 00", 1000);
+    }
+
+    /** 3.12: по документации ELM327 (раздел «CAN Flow Control»): режим 1 включается только ПОСЛЕ FC SH и FC SD, иначе «?». */
+    static void flowControl(ObdConnection obd, String header) throws IOException {
+        obd.send("ATFCSH " + header, 1000);
+        obd.send("ATFCSD 30 00 00", 1000);   // ISO 15765-2: 30 — «можно передавать», размер блока 0, пауза 0
         obd.send("ATFCSM 1", 1000);
     }
+
 
     /** 3.11: протокол до перехода на 29-битные адреса (чтобы вернуть его после чтения). */
     private static final Map<ObdConnection, String> protoBefore = new java.util.WeakHashMap<>();
@@ -494,13 +503,13 @@ final class ModelData {
             obd.send("ATCP " + p, 1000);
             obd.send("ATSH " + h + t, 1000);
             obd.send("ATCRA " + rx, 1000);
-            obd.send("ATFCSH " + p + h + t, 1000);
+            flowControl(obd, p + h + t);
             return;
         }
         restoreProto(obd);
         obd.send("ATSH " + h, 1000);
         obd.send("ATCRA " + r, 1000);
-        obd.send("ATFCSH " + h, 1000);
+        flowControl(obd, h);
     }
 
     /** Вернуть протокол, который был до 29-битных адресов (если переключали). */

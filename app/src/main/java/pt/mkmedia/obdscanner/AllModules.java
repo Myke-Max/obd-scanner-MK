@@ -102,9 +102,7 @@ final class AllModules {
     private static void prepare(ObdConnection obd) throws IOException {
         obd.send("ATH0", 1500);
         obd.send("ATCAF1", 1000);
-        obd.send("ATAT 1", 1000);
-        obd.send("ATFCSD 30 00 00", 1000);
-        obd.send("ATFCSM 1", 1000);
+        obd.send("ATAT 1", 1000);   // управление потоком (FC SH → FC SD → FC SM 1) — при выборе блока, ModelData.address
     }
 
     private static void restore(ObdConnection obd) {
