@@ -350,7 +350,9 @@ final class ModelData {
                 }
                 List<Integer> r = EcuScanner.udsRequest(obd, c.s + c.d, 2000);
                 if (r == null) {
-                    silent.merge(c.h, 1, Integer::sum);
+                    // 3.11: в режиме 01 блок по стандарту МОЛЧИТ на показатели, которых у него нет (отказа не шлёт) —
+                    // это не «блок не отвечает»; иначе после двух неподдерживаемых PID пропускались бы все следующие
+                    if (!c.s.equals("01")) silent.merge(c.h, 1, Integer::sum);
                     continue;
                 }
                 silent.put(c.h, 0);
