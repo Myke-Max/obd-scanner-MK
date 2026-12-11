@@ -133,12 +133,13 @@ public class ModelDataTest {
         r.events.add(new ModelData.Value(ev, 120000, "120000 км"));
         r.kmSinceClear = 5000;
         Checks.judge(r);
-        assertTrue(r.verdict, r.verdict.startsWith("✓"));
+        assertTrue(r.verdict, r.verdict.startsWith("Пробег 150040 км") && r.verdict.contains("разница 40 км") && r.warnings.isEmpty());
         r.events.add(new ModelData.Value(ev, 210000, "210000 км"));   // событие «из будущего» — скрутка
         r.kmSinceClear = 40;                                         // и ошибки только что стёрты
         Checks.judge(r);
         assertTrue(r.verdict, r.verdict.startsWith("⚠"));
-        assertEquals(2, r.warnings.size());
+        assertEquals(1, r.warnings.size());   // 3.12.4: стирание ошибок — цифрой, без своего порога
+        assertTrue(r.verdict, r.verdict.contains("стирали 40 км назад"));
         assertTrue(r.warnings.get(0).contains("713"));
     }
 
@@ -149,7 +150,7 @@ public class ModelDataTest {
         ModelData.Model m = ModelData.load("Toyota-Corolla-Hybrid");
         Checks.Mileage mil = Checks.mileage(car, "Toyota", "Corolla Hybrid", m, 2020);
         assertTrue("пробег в блоках: " + mil.current.size(), mil.current.size() >= 3);
-        assertTrue(mil.verdict, mil.verdict.startsWith("✓"));
+        assertTrue(mil.verdict, mil.verdict.startsWith("Пробег "));
         assertTrue(Checks.hasCondition(m, 2020));
         Map<String, List<ModelData.Value>> cond = Checks.condition(car, m, 2020);
         int n = 0;

@@ -63,44 +63,37 @@ final class Checks {
         return r;
     }
 
-    /** 3.12.3: пороги ниже без источника — сказано в приложении. */
-    static final String ODO_NOTE = "Пороги (расхождение 100 км, 300 км после отключения аккумулятора или стирания ошибок, 10 прогревов) — "
-            + "ориентир, их поставил ассистент, а не производитель.";
-
+    /**
+     * 3.12.4: без своих порогов (было: расхождение > 100 км, аккумулятор / стирание ошибок < 300 км, < 10 прогревов — источника нет).
+     * Тревога только там, где это следует из самих данных: блок запомнил событие при пробеге БОЛЬШЕ нынешнего — нынешний пробег
+     * меньше, чем был. Расхождение блоков, отключение аккумулятора и стирание ошибок — показываются цифрами, без оценки.
+     */
     static void judge(Mileage r) {
         r.warnings.clear();
         double mx = r.maxCurrent();
         double mn = Double.MAX_VALUE;
         for (Odometer.Reading x : r.current) mn = Math.min(mn, x.km);
-        if (r.current.size() >= 2 && mx - mn > 100) {
-            r.warnings.add(String.format(Locale.ROOT, "Пробег в блоках расходится: от %.0f до %.0f км (на %.0f км).", mn, mx, mx - mn));
-        }
         if (mx > 0) {
             for (ModelData.Value e : r.events) {
-                if (e.num > mx + 100) {
-                    r.warnings.add(String.format(Locale.ROOT, "Блок %s запомнил %.0f км («%s»), а сейчас %.0f км — пробег мог быть уменьшен.",
+                if (e.num > mx) {
+                    r.warnings.add(String.format(Locale.ROOT, "Блок %s запомнил %.0f км («%s»), а сейчас %.0f км — пробег мог быть уменьшен (или блок менялся).",
                             e.sig.cmd.h, e.num, e.sig.name, mx));
                 }
             }
         }
-        for (ModelData.Value b : r.battery) {
-            boolean km = b.sig.unit.equals("kilometers") || b.sig.unit.equals("miles");
-            if (km && b.num < 300) {
-                r.warnings.add(String.format(Locale.ROOT, "Аккумулятор отключали недавно: %.0f км назад — так иногда прячут ошибки перед продажей.", b.num));
-            }
+        StringBuilder facts = new StringBuilder();
+        if (r.current.size() >= 2) {
+            facts.append(mx - mn < 0.5
+                    ? String.format(Locale.ROOT, " Пробег одинаковый в %d блоках.", r.current.size())
+                    : String.format(Locale.ROOT, " В блоках от %.0f до %.0f км (разница %.0f км; блоки обновляют счётчик не одновременно).", mn, mx, mx - mn));
         }
-        if (r.kmSinceClear >= 0 && r.kmSinceClear < 300) {
-            r.warnings.add("Ошибки стирали недавно: " + r.kmSinceClear + " км назад"
-                    + (r.warmupsSinceClear >= 0 ? " (прогревов после этого: " + r.warmupsSinceClear + ")" : "") + ".");
-        } else if (r.warmupsSinceClear >= 0 && r.warmupsSinceClear < 10 && r.kmSinceClear < 0) {
-            r.warnings.add("Ошибки стирали недавно: прогревов после этого — " + r.warmupsSinceClear + ".");
-        }
+        if (r.kmSinceClear >= 0) facts.append(" Ошибки стирали ").append(r.kmSinceClear).append(" км назад.");
         if (!r.warnings.isEmpty()) {
-            r.verdict = "⚠ Есть признаки, на которые стоит обратить внимание: " + r.warnings.size() + ". " + ODO_NOTE;
+            r.verdict = "⚠ Есть признаки, на которые стоит обратить внимание: " + r.warnings.size() + "." + facts;
         } else if (r.current.isEmpty()) {
             r.verdict = "Пробег из блоков прочитать не удалось — для этой машины способ неизвестен.";
         } else {
-            r.verdict = String.format(Locale.ROOT, "✓ Признаков скрутки и недавней «подготовки» не найдено. Пробег %.0f км.", mx);
+            r.verdict = String.format(Locale.ROOT, "Пробег %.0f км. Событий с пробегом больше нынешнего нет.", mx) + facts;
         }
     }
 

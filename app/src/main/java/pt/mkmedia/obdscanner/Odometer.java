@@ -282,7 +282,7 @@ final class Odometer {
         return out;
     }
 
-    /** Итог: совпадает ли пробег в блоках (разница до 100 км — норма: блоки обновляют счётчик в разное время). */
+    /** Итог по пробегу в блоках. 3.12.4: без своего порога «норма до 100 км» — только цифры. */
     static String verdict(List<Reading> list) {
         if (list.isEmpty()) return "Ни один блок не отдал пробег известным способом.";
         double mn = Double.MAX_VALUE, mx = 0;
@@ -291,7 +291,8 @@ final class Odometer {
             mx = Math.max(mx, r.km);
         }
         if (list.size() == 1) return String.format(Locale.ROOT, "Пробег есть только в одном блоке: %.0f км — сравнить не с чем.", mx);
-        if (mx - mn <= 100) return String.format(Locale.ROOT, "✓ Пробег совпадает в %d местах: %.0f км.", list.size(), mx);
-        return String.format(Locale.ROOT, "⚠ Пробег расходится: от %.0f до %.0f км (разница %.0f км). Возможна замена блока или скрутка — сравните с документами и сервисной книжкой. Порог 100 км — ориентир ассистента, не производителя.", mn, mx, mx - mn);
+        if (mx - mn < 0.5) return String.format(Locale.ROOT, "✓ Пробег одинаковый в %d местах: %.0f км.", list.size(), mx);
+        return String.format(Locale.ROOT, "Пробег в %d местах: от %.0f до %.0f км (разница %.0f км). Блоки обновляют счётчик не одновременно; "
+                + "если разница большая — возможна замена блока или скрутка, сравните с документами и сервисной книжкой.", list.size(), mn, mx, mx - mn);
     }
 }

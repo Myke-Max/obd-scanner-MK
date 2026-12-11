@@ -11,10 +11,12 @@ import java.util.Locale;
 
 /**
  * 3.10: напоминания о сервисе для машины из гаража: что когда меняли (пробег и дата) и через сколько менять снова.
- * Сроки по умолчанию — ориентир, их поставил ассистент (не регламент марки); у каждой машины свои — сверить с сервисной
- * книжкой и поправить. 3.12.3: у дизеля 1.3 MultiJet (Fiat и машины с тем же мотором) вместо «Ремень ГРМ» — «Цепь ГРМ»:
- * у этого мотора привод распредвала цепью (fiatforum, Autodoc; инструкция Fiat Punto — замена ремня «кроме 1.3 Multijet»;
- * Википедия «Fiat JTD»: тот же мотор — Opel/Vauxhall 1.3 CDTI, Suzuki 1.3 DDiS). Срока замены цепи у Fiat нет — без срока.
+ * 3.12.3: сроки — только из регламента марки. Есть регламент — подставляется (с источником в коде); нет — «срок не задан»,
+ * владелец вписывает из сервисной книжки. Своих «обычных» сроков нет.
+ * Fiat Doblò (тип 263, 2010–2022): инструкция Fiat 603.81.853 (10.2010), «Scheduled Servicing Plan», стр. 191–196
+ * (aftersales.fiat.com, 00_152_DOBLOPANORAMA_603.81.853_EN). Дизель с DPF (по той же инструкции — Euro 5; Doblò 2011+): таблица
+ * через 35 000 км; бензин — через 30 000 км. Замена ремня ГРМ в таблице дизеля — только 1.6 и 2.0 Multijet; у 1.3 — цепь
+ * (fiatforum, Autodoc; инструкция Fiat Punto — «кроме 1.3 Multijet»; Википедия «Fiat JTD»: тот же мотор — Opel 1.3 CDTI, Suzuki 1.3 DDiS).
  */
 final class ServicePlan {
     private ServicePlan() {}
@@ -89,30 +91,76 @@ final class ServicePlan {
     }
 
     static List<Item> defaults(Garage.Car car) {
+        List<Item> plan = fiatDoblo(car);
+        if (plan != null) return plan;
         List<Item> l = defaults(car == null ? null : car.fuel);
         if (chainMj13(car)) {
             for (int k = 0; k < l.size(); k++) {
-                if (l.get(k).key.equals("belt")) l.set(k, new Item("chain", "Цепь ГРМ (1.3 MultiJet — цепь, срока замены у Fiat нет; слушать на холодном пуске)", 0, 0));
+                if (l.get(k).key.equals("belt")) l.set(k, new Item("chain", "Цепь ГРМ (1.3 MultiJet — цепь, в регламенте Fiat замены нет; слушать на холодном пуске)", 0, 0));
             }
         }
         return l;
     }
 
+    /** Без регламента марки: что обычно обслуживают, но без сроков — сроки вписывает владелец из сервисной книжки. */
     static List<Item> defaults(String fuel) {
         boolean diesel = fuel != null && fuel.startsWith("Дизель");
         boolean electric = fuel != null && fuel.startsWith("Электро");
         List<Item> l = new ArrayList<>();
         if (!electric) {
-            l.add(new Item("oil", "Масло и масляный фильтр", 15000, 12));
-            l.add(new Item("air", "Воздушный фильтр", 30000, 24));
-            l.add(new Item("fuel", "Топливный фильтр", diesel ? 30000 : 60000, diesel ? 24 : 48));
-            if (!diesel) l.add(new Item("plugs", "Свечи зажигания", 60000, 48));
-            l.add(new Item("belt", "Ремень ГРМ (если ремень, а не цепь)", 120000, 72));
+            l.add(new Item("oil", "Масло и масляный фильтр", 0, 0));
+            l.add(new Item("air", "Воздушный фильтр", 0, 0));
+            l.add(new Item("fuel", "Топливный фильтр", 0, 0));
+            if (!diesel) l.add(new Item("plugs", "Свечи зажигания", 0, 0));
+            l.add(new Item("belt", "Ремень ГРМ (если ремень, а не цепь)", 0, 0));
         }
-        l.add(new Item("cabin", "Салонный фильтр", 15000, 12));
-        l.add(new Item("brake", "Тормозная жидкость", 0, 24));
-        l.add(new Item("coolant", "Охлаждающая жидкость", 0, 60));
+        l.add(new Item("cabin", "Салонный фильтр", 0, 0));
+        l.add(new Item("brake", "Тормозная жидкость", 0, 0));
+        l.add(new Item("coolant", "Охлаждающая жидкость", 0, 0));
         return l;
+    }
+
+    /** Fiat Doblò тип 263 (2010–2022). */
+    static boolean doblo263(Garage.Car car) {
+        return car != null && car.make != null && car.make.equals("Fiat") && car.model != null
+                && car.model.toLowerCase(Locale.ROOT).replace("ò", "o").contains("doblo") && car.year >= 2010 && car.year <= 2022;
+    }
+
+    /** Регламент Fiat для Doblò 263 (источник — в описании класса) или null, если версия не определена. */
+    static List<Item> fiatDoblo(Garage.Car car) {
+        if (!doblo263(car) || car.fuel == null) return null;
+        List<Item> l = new ArrayList<>();
+        if (car.fuel.startsWith("Дизель")) {
+            if (car.year < 2011) return null;   // 2010: Euro 4 бывал с DPF и без — по году не определить
+            l.add(new Item("oil", "Масло и масляный фильтр — по сообщению на приборке, не реже 24 мес. (в городе — 12 мес.)", 0, 24));
+            l.add(new Item("air", "Воздушный фильтр", 35000, 0));
+            l.add(new Item("fuel", "Топливный фильтр", 70000, 0));
+            l.add(new Item("aux", "Ремень навесного оборудования", 105000, 0));
+            if (car.engineL >= 1.5) l.add(new Item("belt", "Ремень ГРМ (1.6 / 2.0 Multijet; при тяжёлых условиях — 4 года)", 140000, 60));
+            else if (car.engineL > 0) l.add(new Item("chain", "Цепь ГРМ (1.3 Multijet — цепь, в регламенте Fiat замены нет; слушать на холодном пуске)", 0, 0));
+            else return null;   // объём не указан — не знаем, ремень или цепь
+            l.add(new Item("cabin", "Салонный фильтр", 35000, 24));
+            l.add(new Item("brake", "Тормозная жидкость", 70000, 24));
+            l.add(new Item("coolant", "Охлаждающая жидкость (в регламенте Fiat — только проверка уровня)", 0, 0));
+            return l;
+        }
+        if (car.fuel.startsWith("Бензин")) {
+            l.add(new Item("oil", "Масло и масляный фильтр (меньше 10 000 км в год или в городе — 12 мес.)", 30000, 24));
+            l.add(new Item("air", "Воздушный фильтр", 60000, 0));
+            l.add(new Item("plugs", "Свечи зажигания", 30000, 0));
+            l.add(new Item("aux", "Ремень навесного оборудования", 120000, 0));
+            l.add(new Item("belt", "Ремень ГРМ (при тяжёлых условиях — 4 года)", 120000, 60));
+            l.add(new Item("cabin", "Салонный фильтр", 30000, 24));
+            l.add(new Item("brake", "Тормозная жидкость", 60000, 24));
+            l.add(new Item("coolant", "Охлаждающая жидкость (в регламенте Fiat — только проверка уровня)", 0, 0));
+            return l;
+        }
+        return null;
+    }
+
+    /** Есть ли у машины регламент марки в приложении. */
+    static boolean hasMakerPlan(Garage.Car car) {
+        return fiatDoblo(car) != null;
     }
 
     static final class Plan {

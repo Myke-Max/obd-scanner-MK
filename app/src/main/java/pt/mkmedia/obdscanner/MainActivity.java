@@ -2759,7 +2759,7 @@ public class MainActivity extends Activity {
         c.addView(ui.label("Следы «подготовки»"));
         LinearLayout prep = ui.card();
         prep.addView(ui.kv("После стирания ошибок", r.kmSinceClear >= 0 ? r.kmSinceClear + " км" : "—",
-                r.kmSinceClear >= 0 && r.kmSinceClear < 300 ? Ui.ORANGE : Ui.TEXT));
+                Ui.TEXT));
         prep.addView(ui.kv("Прогревов после стирания", r.warmupsSinceClear >= 0 ? String.valueOf(r.warmupsSinceClear) : "—", Ui.TEXT));
         prep.addView(ui.kv("Работы после стирания", r.minSinceClear >= 0 ? r.minSinceClear + " мин" : "—", Ui.TEXT));
         for (ModelData.Value b : r.battery) prep.addView(ui.kv(b.sig.name, b.text, Ui.TEXT));
@@ -3334,15 +3334,16 @@ public class MainActivity extends Activity {
                 c.addView(ui.listRow(st == 0 ? "!" : st == 1 ? "◔" : st == 2 ? "✓" : "○", st == 0 ? Ui.RED : st == 1 ? Ui.ORANGE : st == 2 ? Ui.GREEN : Ui.TEXT2,
                         it.name, it.status(plan.nowKm, now) + " · каждые " + every(it), () -> editServiceItem(car, plan, it)));
             }
-            TextView note = ui.text("Сроки по умолчанию — ориентир, их поставил ассистент, это не регламент марки. Сверьте с сервисной книжкой "
-                    + "своей машины (или у дилера по VIN) и поправьте (нажмите на строку). "
+            TextView note = ui.text((ServicePlan.hasMakerPlan(car)
+                    ? "Сроки — по регламенту Fiat для Doblò (инструкция Fiat, план обслуживания). При тяжёлых условиях (город, пыль, прицеп) Fiat велит проверять чаще. "
+                    : "Регламента этой марки в приложении нет — сроки не заданы. Впишите их из сервисной книжки (нажмите на строку). ")
                     + "Напоминания видны здесь и на главном экране; уведомлений, когда приложение закрыто, нет.", 11.5f, Ui.TEXT2, false);
             note.setPadding(ui.dp(4), ui.dp(8), 0, 0);
             c.addView(note);
         }
         c.addView(ui.label("Сброс индикатора ТО"));
         c.addView(ui.listRow("🛢", Ui.ORANGE, "Сброс сервиса (масло / ТО)", make.isEmpty() ? "Выберите машину в гараже — покажу порядок для марки" : "Порядок для " + make,
-                () -> showText("Сброс сервиса" + (make.isEmpty() ? "" : " — " + make), ServiceGuide.NOTE + ServiceGuide.serviceReset(make)
+                () -> showText("Сброс сервиса" + (make.isEmpty() ? "" : " — " + make), (make.equals("Fiat") ? "" : ServiceGuide.NOTE) + ServiceGuide.serviceReset(make)
                         + "\n\nПочему не через разъём: команды электронного сброса у каждой марки свои и не публикуются. "
                         + "Записывать в приборку команды наугад нельзя — это может её испортить. Кнопками на приборке сброс безопасен.")));
     }

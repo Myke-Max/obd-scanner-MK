@@ -261,11 +261,11 @@ public final class EcuScanner {
             if (odoValues.size() >= 2) {
                 long mn = Long.MAX_VALUE, mx = 0;
                 for (long v : odoValues) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
-                if (mx - mn > 100) {
-                    sb.append("⚠ Пробег в блоках НЕ совпадает: от ").append(mn).append(" до ").append(mx)
-                            .append(" км. Нужно разобраться, какой блок врёт. (Порог 100 км — ориентир ассистента.)\n");
+                if (mx > mn) {   // 3.12.4: без своего порога — разница цифрой
+                    sb.append("  Пробег в блоках: от ").append(mn).append(" до ").append(mx).append(" км (разница ").append(mx - mn)
+                            .append(" км; блоки обновляют счётчик не одновременно — большая разница: сверить с документами).\n");
                 } else {
-                    sb.append("  Во всех блоках, где есть пробег, он совпадает.\n");
+                    sb.append("  Во всех блоках, где есть пробег, он одинаковый.\n");
                 }
             }
         }
@@ -276,9 +276,9 @@ public final class EcuScanner {
             }
             sb.append("  Самый большой пробег, записанный в ошибках: ").append(maxKm)
                     .append(" км (").append(maxWhere).append(")\n");
-            if (clusterKm > 0 && maxKm > clusterKm + 100) {
+            if (clusterKm > 0 && maxKm > clusterKm) {   // 3.12.4: без запаса 100 км — ошибка «из будущего»
                 sb.append("⚠ Возможный признак скрутки: ошибка записана при пробеге БОЛЬШЕ, чем сейчас на приборке (на ")
-                        .append(maxKm - clusterKm).append(" км). Бывает и при замене приборки. Проверка новая — сверь с VCDS. (Порог 100 км — ориентир ассистента.)\n");
+                        .append(maxKm - clusterKm).append(" км). Бывает и при замене приборки. Проверка новая — сверь с VCDS.\n");
             } else if (clusterKm > 0) {
                 sb.append("  Противоречий с приборкой нет.\n");
             }

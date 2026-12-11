@@ -302,6 +302,7 @@ public class UiWalkTest {
         Garage.setCurrent(a, mine.id);
         ServicePlan.Plan sp = ServicePlan.load(a, mine);
         sp.nowKm = 120000;
+        sp.items.get(0).everyKm = 15000;   // 3.12.4: регламента Toyota в приложении нет — срок вписывает владелец
         sp.items.get(0).lastKm = 106000;
         sp.items.get(0).lastTime = System.currentTimeMillis() - 100 * ServicePlan.DAY;
         ServicePlan.save(a, mine, sp);

@@ -42,7 +42,7 @@ public class OdometerTest {
         assertEquals(50026, find(r, "7E0"), 0.5);
         assertEquals(50026, find(r, "760"), 0.5);
         assertEquals(50080, find(r, "726"), 0.5);
-        assertTrue(Odometer.verdict(r), Odometer.verdict(r).startsWith("✓"));
+        assertTrue(Odometer.verdict(r), Odometer.verdict(r).contains("разница 54 км") && !Odometer.verdict(r).startsWith("⚠"));
     }
 
     @Test
@@ -72,7 +72,7 @@ public class OdometerTest {
         List<Odometer.Reading> r = Odometer.readAll(obd, "Volkswagen", "Golf");
         assertEquals(270123.4, find(r, "7E0"), 0.05);
         assertEquals(200000, find(r, "714"), 0.5);
-        assertTrue(Odometer.verdict(r).startsWith("⚠"));
+        assertTrue(Odometer.verdict(r), Odometer.verdict(r).contains("от 200000 до 270123"));
     }
 
     @Test
@@ -86,6 +86,6 @@ public class OdometerTest {
     public void demoCarSeveralModulesAgree() throws Exception {
         List<Odometer.Reading> r = Odometer.readAll(new SimObd(), "Toyota", "Auris");
         assertTrue("мест: " + r.size(), r.size() >= 4);
-        assertTrue(Odometer.verdict(r), Odometer.verdict(r).startsWith("✓"));
+        assertTrue(Odometer.verdict(r), !Odometer.verdict(r).startsWith("⚠"));
     }
 }

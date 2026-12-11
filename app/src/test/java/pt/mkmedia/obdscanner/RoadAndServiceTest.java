@@ -101,6 +101,22 @@ public class RoadAndServiceTest {
     }
 
     @Test
+    public void fiatDobloPlan() {
+        Garage.Car d = new Garage.Car();
+        d.make = "Fiat"; d.model = "Doblò"; d.fuel = "Дизель"; d.year = 2019; d.engineL = 1.3;
+        java.util.List<ServicePlan.Item> l = ServicePlan.defaults(d);
+        assertTrue(l.stream().anyMatch(i -> i.key.equals("oil") && i.everyKm == 0 && i.everyMonths == 24));
+        assertTrue(l.stream().anyMatch(i -> i.key.equals("air") && i.everyKm == 35000));
+        assertTrue(l.stream().anyMatch(i -> i.key.equals("fuel") && i.everyKm == 70000));
+        assertTrue(l.stream().anyMatch(i -> i.key.equals("chain")));
+        assertTrue(l.stream().noneMatch(i -> i.key.equals("belt")));
+        d.engineL = 1.6;
+        assertTrue(ServicePlan.defaults(d).stream().anyMatch(i -> i.key.equals("belt") && i.everyKm == 140000 && i.everyMonths == 60));
+        d.year = 2024;   // Doblò 2022+ — другая машина (не 263)
+        assertTrue(ServicePlan.defaults(d).stream().noneMatch(i -> i.everyKm > 0));
+    }
+
+    @Test
     public void serviceItems() {
         long now = System.currentTimeMillis();
         ServicePlan.Item oil = new ServicePlan.Item("oil", "Масло", 15000, 12);
@@ -116,12 +132,15 @@ public class RoadAndServiceTest {
         assertEquals(0, oil.state(95000, now));
         assertTrue(ServicePlan.defaults("Дизель").stream().noneMatch(i -> i.key.equals("plugs")));
         assertTrue(ServicePlan.defaults("Электро").stream().noneMatch(i -> i.key.equals("oil")));
+        assertTrue(ServicePlan.defaults("Бензин").stream().allMatch(i -> i.everyKm == 0 && i.everyMonths == 0));   // 3.12.4: своих сроков нет
+        Garage.Car fiat = new Garage.Car();
+        fiat.make = "Fiat"; fiat.model = "Doblò"; fiat.fuel = "Бензин"; fiat.year = 2015;
         ServicePlan.Plan p = new ServicePlan.Plan();
         p.nowKm = 100000;
-        p.items.addAll(ServicePlan.defaults("Бензин"));
+        p.items.addAll(ServicePlan.defaults(fiat));
         assertNull(p.nearest(now));
-        p.items.get(1).lastKm = 75000;   // воздушный фильтр: осталось 5000 км
-        p.items.get(0).lastKm = 86000;   // масло: осталось 1000 км
+        p.items.get(1).lastKm = 45000;   // воздушный фильтр (Fiat: 60 000 км): осталось 5000 км
+        p.items.get(0).lastKm = 71000;   // масло (Fiat: 30 000 км): осталось 1000 км
         assertEquals("oil", p.nearest(now).key);
     }
 
