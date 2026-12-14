@@ -102,7 +102,7 @@ public class KinAndExtAddressTest {
         org.junit.Assert.assertTrue(AllModules.statusRu(0x80).contains("блок просит зажечь лампу"));
         AllModules.Fault c = new AllModules.Fault("C1234-64", "в памяти");
         c.ftb = 0x64;
-        assertEquals("623464", AllModules.hex3(c));
+        assertEquals("523464", AllModules.hex3(c));   // C=01, 1, 234 → 0101 0001 0010 = 52 34
         AllModules.Fault u = new AllModules.Fault("U0100-00", "в памяти");
         u.ftb = 0;
         assertEquals("C10000", AllModules.hex3(u));
