@@ -343,33 +343,35 @@ public class MainActivity extends Activity {
             c.addView(fh);
         }
 
-        // 3.10: разделы по смыслу — покупка, диагностика, в дороге, обслуживание, справка
+        // 3.13.1 (владелец: «всё по смыслу структурируй»): ошибки → тесты → состояние → покупка → данные в реальном времени → обслуживание → справка
+        c.addView(ui.label("Ошибки"));
+        c.addView(ui.pair(
+                ui.tile("⚠️", "Ошибки двигателя", dtcSummaryShort(), Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }),
+                ui.tile("🧩", "Ошибки всех блоков", "ABS, подушки, кузов, коробка и др. — и стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); })));
+        c.addView(ui.pair(
+                ui.tile("📸", "Стоп-кадр", "Данные машины в момент появления ошибки", Ui.ORANGE, () -> { if (needConnection()) go(this::freezeScreen); }),
+                ui.tile("✅", "Готовность и техосмотр", readiness == null ? "Самопроверки двигателя · пройдёт ли техосмотр" : inspectionShort(), Ui.YELLOW, () -> { if (needConnection()) go(this::readinessScreen); })));
+
+        c.addView(ui.label("Тесты"));
+        c.addView(ui.tile("🧪", "Тесты", "Холодный запуск, тест двигателя, замеры дизеля, аккумулятор и стартер, разгон, самопроверки блока",
+                Ui.GREEN, () -> go(this::testsScreen)));
+
+        c.addView(ui.label("Состояние машины"));
+        c.addView(ui.pair(
+                ui.tile("🛠", "Состояние узлов", "Сажевый фильтр, форсунки, масло, коробка, шины", Ui.ORANGE, () -> { if (needConnection()) go(this::conditionScreen); }),
+                ui.tile("🧯", "Дизельный мотор", dieselShort.isEmpty() ? "Сажевый фильтр (DPF) и его выжиг, турбина, EGR, давление топлива" : dieselShort,
+                        Ui.ORANGE, () -> { if (needConnection()) go(this::dieselScreen); })));
+        c.addView(ui.pair(
+                ui.tile("🔋", "Батарея гибрида", "Ячейки, здоровье и заряд высоковольтной батареи", Ui.GREEN, () -> { if (needConnection()) go(this::hvScreen); }),
+                ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
+
         c.addView(ui.label("Проверка при покупке"));
         c.addView(ui.pair(
                 ui.tile("📏", "Пробег и скрутка", mileage == null ? "Пробег в блоках, события, стирание ошибок" : mileage.verdict, Ui.CYAN, () -> { if (needConnection()) go(this::mileageScreen); }),
                 ui.tile("🧬", "Глубокий поиск пробега", "Для старых машин (K-line) и поиск по всем адресам", Ui.PINK, () -> { if (needConnection()) go(this::scanScreen); })));
-        c.addView(ui.pair(
-                ui.tile("🧩", "Все блоки", "Ошибки ABS, подушек, кузова и др. — и стирание", Ui.RED, () -> { if (needConnection()) go(this::allModulesScreen); }),
-                ui.tile("🛠", "Состояние узлов", "Сажевый фильтр, форсунки, масло, коробка, шины", Ui.ORANGE, () -> { if (needConnection()) go(this::conditionScreen); })));
-        c.addView(ui.pair(
-                ui.tile("🔋", "Батарея гибрида", "Ячейки, здоровье и заряд высоковольтной батареи", Ui.GREEN, () -> { if (needConnection()) go(this::hvScreen); }),
-                ui.tile("✅", "Готовность и техосмотр", readiness == null ? "Самопроверки двигателя · пройдёт ли техосмотр" : inspectionShort(), Ui.YELLOW, () -> { if (needConnection()) go(this::readinessScreen); })));
         c.addView(ui.button("📄  Отчёт для покупки (PDF)", Ui.PRIMARY, false, this::buyerPdf), ui.matchTop(4));
 
-        c.addView(ui.label("Диагностика"));
-        c.addView(ui.pair(
-                ui.tile("⚠️", "Ошибки двигателя", dtcSummaryShort(), Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }),
-                ui.tile("🔬", "Тест двигателя", engineFindings == null ? "Скрытые неисправности, когда ошибок нет" : engineSummary(), Ui.GREEN, () -> { if (needConnection()) go(this::engineTestScreen); })));
-        c.addView(ui.pair(
-                ui.tile("🧪", "Тесты датчиков", "Самопроверки блока: лямбда, катализатор, пропуски", Ui.YELLOW, () -> { if (needConnection()) go(this::mode06Screen); }),
-                ui.tile("📸", "Стоп-кадр", "Данные в момент появления ошибки", Ui.ORANGE, () -> { if (needConnection()) go(this::freezeScreen); })));
-        c.addView(ui.pair(
-                ui.tile("🔋", "Аккумулятор и стартер", batteryText.isEmpty() ? "Напряжение, просадка и время прокрутки при пуске, зарядка" : batteryText, Ui.GREEN, () -> { if (needConnection()) go(this::batteryScreen); }),
-                ui.tile("ℹ️", "О машине", "VIN, блок, прошивка, стандарт", Ui.PURPLE, () -> { if (needConnection()) go(this::infoScreen); })));
-        c.addView(ui.tile("🧯", "Дизель и сажевый фильтр", dieselShort.isEmpty() ? "Сажевый фильтр и выжиг, наддув, EGR, рампа, подсос воздуха, обороты холостого" : dieselShort,
-                Ui.ORANGE, () -> { if (needConnection()) go(this::dieselScreen); }), ui.matchTop(8));
-
-        c.addView(ui.label("В дороге"));
+        c.addView(ui.label("Данные в реальном времени"));
         c.addView(ui.pair(
                 ui.tile("📈", "Живые данные", "Датчики с графиками · запись поездки", Ui.GREEN, () -> { if (needConnection()) go(this::liveScreen); }),
                 ui.tile("⏱", "Приборы", "Стрелочные приборы в реальном времени", Ui.CYAN, () -> { if (needConnection()) go(this::gaugesScreen); })));
@@ -377,9 +379,7 @@ public class MainActivity extends Activity {
         c.addView(ui.pair(
                 ui.tile("🎞", "Записи поездок", "Графики записанных поездок, файл CSV", Ui.PURPLE, () -> go(this::tripsScreen)),
                 ui.tile("🚨", "Тревоги", al.on ? String.format(Locale.ROOT, "Вкл · перегрев от %.0f °C, зарядка ниже %.1f В", al.coolantMax, al.voltMin) : "Выключены", al.on ? Ui.RED : Ui.TEXT2, () -> go(this::alarmsScreen))));
-        c.addView(ui.pair(
-                ui.tile("🏁", "Разгон и расход", "Таймер 0–60 и 0–100 км/ч, расход топлива сейчас", Ui.CYAN, () -> { if (needConnection()) go(this::perfScreen); }),
-                ui.tile("📊", "Данные модели", "Всё, что знает база о вашей модели", Ui.CYAN, () -> { if (needConnection()) go(this::modelDataScreen); })));
+        c.addView(ui.tile("📊", "Данные модели", "Всё, что знает база о вашей модели", Ui.CYAN, () -> { if (needConnection()) go(this::modelDataScreen); }), ui.matchTop(8));
 
         c.addView(ui.label("Обслуживание и отчёты"));
         c.addView(ui.pair(
@@ -3555,19 +3555,24 @@ public class MainActivity extends Activity {
 
     /** 3.11 (владелец, Fiat Doblò 1.3 MJ 2019): сажевый фильтр, выжиг, наддув, EGR, рампа, подсос воздуха, обороты холостого. */
     private void dieselScreen() {
-        LinearLayout c = page("Дизель и сажевый фильтр", dieselOnce != null ? "Обновить" : null, () -> { dieselOnce = null; refresh(); });
+        LinearLayout c = page("Дизельный мотор", dieselOnce != null ? "Обновить" : null, () -> { dieselOnce = null; refresh(); });
         final int s = screen;
         if (adapterBlocks(c)) return;
         if (kline()) {
             c.addView(klineCard("Проверка дизеля"));
             return;
         }
+        TextView what = ui.text("Сажевый фильтр (DPF) — фильтр в выхлопной трубе дизеля: ловит сажу и время от времени сам её выжигает "
+                + "(«выжиг», «регенерация»). Здесь — насколько он забит и как часто выжигается, а также турбина (наддув), клапан EGR "
+                + "(возврат части выхлопа во впуск) и давление топлива в рампе. Проверки с замерами (холодный запуск, холостой, "
+                + "2500 об/мин, разгон) — в разделе «🧪 Тесты».", 13f, Ui.TEXT, false);
+        what.setPadding(ui.dp(4), 0, 0, ui.dp(8));
+        c.addView(what);
         TextView intro = ui.text("Общие показатели дизеля по стандарту OBD — их отдаёт блок двигателя любой марки, если поддерживает (машины Евро-6 — чаще всего). "
                 + "У Fiat, Alfa Romeo и Lancia — ещё заводские показатели блока двигателя Marelli (засорённость фильтра, выжиги, пробег в блоке, поправки форсунок, износ масла). "
                 + "Чего машина не отдаёт, того здесь нет. Двигатель лучше прогреть (вентилятор хоть раз включился).", 12.5f, Ui.TEXT2, false);
         intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
         c.addView(intro);
-        c.addView(ui.button("❄️  Холодный запуск — запись до прогрева", Ui.PRIMARY, false, () -> go(this::coldStartScreen)), ui.matchTop(0));
         if (dieselOnce == null) {
             LinearLayout prog = progressCard(s, "Читаю показатели дизеля…");
             c.addView(prog);
@@ -3588,7 +3593,7 @@ public class MainActivity extends Activity {
             c.addView(ui.label("Итог"));
             LinearLayout sum = ui.card();
             dieselFindings(sum, DieselCheck.analyze(dieselOnce, dieselKm()));
-            if (sum.getChildCount() == 0) sum.addView(ui.text("Выводов по одному чтению нет — смотрите показатели и замеры ниже.", 13f, Ui.TEXT2, false));
+            if (sum.getChildCount() == 0) sum.addView(ui.text("Выводов по одному чтению нет — смотрите показатели ниже.", 13f, Ui.TEXT2, false));
             c.addView(sum);
             LinearLayout std = ui.card(), fiat = ui.card();
             for (ModelData.Value v : dieselOnce.values()) (DieselCheck.isFiatValue(v) ? fiat : std).addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
@@ -3601,7 +3606,25 @@ public class MainActivity extends Activity {
                 c.addView(std);
             }
         }
-        c.addView(ui.label("Замеры"));
+        c.addView(ui.button("🧪  Замеры дизеля (холостой, 2500, разгон) — в «Тестах»", Ui.PRIMARY, false, () -> go(this::dieselPhasesScreen)), ui.matchTop(12));
+        TextView src0 = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Оценки ⚠/✓ — только там, где есть источник (он назван); остальное — цифры машины и код ошибки, который ставит сам блок.", 11f, Ui.TEXT2, false);
+        src0.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(src0);
+    }
+
+    /** 3.13.1 (владелец: «тесты — отдельно, а не в дизеле»): замеры дизеля на холостом / 2500 об/мин / в движении — бывшая часть экрана «Дизель». */
+    private void dieselPhasesScreen() {
+        LinearLayout c = page("Замеры дизеля", null, null);
+        final int s = screen;
+        if (adapterBlocks(c)) return;
+        if (kline()) {
+            c.addView(klineCard("Замеры дизеля"));
+            return;
+        }
+        TextView why = ui.text("Как ведут себя давление топлива в рампе, клапан EGR, турбина (наддув), расход воздуха и сажевый фильтр "
+                + "на холостом, на 2500 об/мин и при разгоне. Для дизелей с поддержкой стандарта OBD (чаще Евро-6).", 13f, Ui.TEXT, false);
+        why.setPadding(ui.dp(4), 0, 0, ui.dp(8));
+        c.addView(why);
         TextView how = ui.text("1) «Холостой» — двигатель прогрет, нейтраль, ничего не нажимать.\n2) «2500 об/мин» — на нейтрали держите педалью 2500 об/мин.\n"
                 + "3) «В движении» — 2–3 разгона на 2-3 передаче. Телефон держит пассажир или он на держателе: за рулём не смотрите в телефон.\n"
                 + "Приложение само ждёт нужных оборотов и делает замеры — следите за строкой состояния.", 12.5f, Ui.TEXT2, false);
@@ -3678,6 +3701,28 @@ public class MainActivity extends Activity {
         TextView src = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Оценки ⚠/✓ — только там, где есть источник (он назван); остальное — цифры машины и код ошибки, который ставит сам блок.", 11f, Ui.TEXT2, false);
         src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(src);
+    }
+
+    /** 3.13.1 (владелец: «такого рода тесты — отдельная кнопка „Тесты“, всё по смыслу»): все проверки с замерами в одном месте. */
+    private void testsScreen() {
+        LinearLayout c = page("Тесты", null, null);
+        TextView intro = ui.text("Проверки, во время которых машина работает, а приложение само делает замеры: что сделать — написано "
+                + "на экране каждого теста. Адаптер подключён, зажигание включено.", 13f, Ui.TEXT2, false);
+        intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+        c.addView(intro);
+        c.addView(ui.label("Двигатель"));
+        c.addView(ui.pair(
+                ui.tile("❄️", "Холодный запуск", "От запуска до прогрева: обороты, давление топлива, форсунки (дизель Fiat)", Ui.CYAN, () -> { if (needConnection()) go(this::coldStartScreen); }),
+                ui.tile("🔬", "Тест двигателя", engineFindings == null ? "Скрытые неисправности, когда ошибок нет" : engineSummary(), Ui.GREEN, () -> { if (needConnection()) go(this::engineTestScreen); })));
+        c.addView(ui.pair(
+                ui.tile("💨", "Замеры дизеля", "Холостой, 2500 об/мин, разгон: топливо, турбина, EGR, сажевый фильтр", Ui.ORANGE, () -> { if (needConnection()) go(this::dieselPhasesScreen); }),
+                ui.tile("🏁", "Разгон и расход", "Таймер 0–60 и 0–100 км/ч, расход топлива сейчас", Ui.CYAN, () -> { if (needConnection()) go(this::perfScreen); })));
+        c.addView(ui.label("Электрика"));
+        c.addView(ui.tile("🔋", "Аккумулятор и стартер", batteryText.isEmpty() ? "Напряжение, просадка и время прокрутки при пуске, зарядка" : batteryText,
+                Ui.GREEN, () -> { if (needConnection()) go(this::batteryScreen); }));
+        c.addView(ui.label("Проверки, которые машина делает сама"));
+        c.addView(ui.tile("🧪", "Самопроверки блока", "Результаты проверок датчиков в поездках: лямбда, катализатор, пропуски зажигания", Ui.YELLOW,
+                () -> { if (needConnection()) go(this::mode06Screen); }));
     }
 
     /** 3.13 (владелец, Doblò 1.3 MJ: «на холодную плавают обороты»): запись холодного запуска до прогрева — ColdStart. */
@@ -3815,10 +3860,10 @@ public class MainActivity extends Activity {
     }
 
     private void mode06Screen() {
-        LinearLayout c = page("Тесты датчиков", null, null);
+        LinearLayout c = page("Самопроверки блока", null, null);
         final int s = screen;
         if (obd != null && !obd.can) {
-            c.addView(ui.text("Тесты датчиков (режим 06) приложение читает только у машин с шиной CAN. У этой машины старая шина K-line.", 14f, Ui.TEXT2, false));
+            c.addView(ui.text("Самопроверки блока (режим 06) приложение читает только у машин с шиной CAN. У этой машины старая шина K-line.", 14f, Ui.TEXT2, false));
             return;
         }
         LinearLayout load = loadingCard("Читаю результаты самопроверок…");

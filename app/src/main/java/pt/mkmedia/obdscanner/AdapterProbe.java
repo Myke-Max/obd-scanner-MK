@@ -137,7 +137,7 @@ final class AdapterProbe {
                 : "скорость не измерена (машина не отвечала)"));
         out.add(new Feature("Тест двигателя (скрытые неисправности)", i.msPerRequest > 400 ? 1 : 2,
                 i.msPerRequest > 400 ? "адаптер медленный — замеров будет меньше, проверка грубее" : "стандарт OBD"));
-        out.add(new Feature("Тесты датчиков (режим 06)", can ? 2 : 0, can ? "стандарт OBD на CAN" : "машина не на CAN — эти тесты отдаёт только CAN"));
+        out.add(new Feature("Самопроверки блока (режим 06)", can ? 2 : 0, can ? "стандарт OBD на CAN" : "машина не на CAN — эти тесты отдаёт только CAN"));
         boolean mod = i.modules();
         String modWhy = mod ? "есть ATCRA, ATFCSH, ATFCSD, ATFCSM" : unsupported(i, F_MODULES);
         out.add(new Feature("Все блоки (ABS, подушки, кузов…) и стирание", can && mod ? 2 : 0, can ? modWhy : "машина не на CAN"));
