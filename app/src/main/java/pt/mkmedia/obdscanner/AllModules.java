@@ -17,6 +17,12 @@ final class AllModules {
 
     static final class Fault {
         final String code, state;
+        /** 3.13.2: байт статуса ошибки по ISO 14229-1 (UDS 19 02), −1 — нет (KWP2000). */
+        int status = -1;
+        /** 3.13.2: тип неисправности (третий байт кода, SAE J2012-DA), −1 — нет. */
+        int ftb = -1;
+        /** 3.13.2: блок отдал доп. данные (19 06) / снимок условий (19 04) — сырыми, в журнал (формат у производителя). */
+        boolean ext, snap;
 
         Fault(String code, String state) {
             this.code = code;
@@ -245,7 +251,29 @@ final class AllModules {
                 int a = r.get(i), b = r.get(i + 1), c = r.get(i + 2), st = r.get(i + 3);
                 if ((a == 0 && b == 0 && c == 0) || (st & 0x0D) == 0) continue; // «не проверялось» — не ошибка
                 String state = (st & 0x01) != 0 ? "активна" : (st & 0x08) != 0 ? "в памяти" : "ожидает";
-                m.faults.add(new Fault(ObdParser.dtcCode(a, b) + String.format(Locale.ROOT, "-%02X", c), state));
+                Fault f = new Fault(ObdParser.dtcCode(a, b) + String.format(Locale.ROOT, "-%02X", c), state);
+                f.status = st;
+                f.ftb = c;
+                m.faults.add(f);
+                AppLog.log(String.format(Locale.ROOT, "Все блоки: %s %s статус %02X: %s", m.id(), f.code, st, statusRu(st)));
+            }
+            // 3.13.2: доп. данные ошибки (19 06 … FF) и снимок условий (19 04 … FF) — по ISO 14229-1; что в них, определяет
+            // производитель (у Fiat описания закрыты), поэтому — только в журнал сырыми байтами, без догадок
+            int n = 0;
+            for (Fault f : m.faults) {
+                if (++n > 10) break;
+                String dtc = hex3(f);
+                if (dtc == null) continue;
+                List<Integer> e = EcuScanner.udsRequest(obd, "1906" + dtc + "FF", 3000);
+                if (e != null && e.size() > 5 && e.get(0) == 0x59) {
+                    f.ext = true;
+                    AppLog.log("Все блоки: " + m.id() + " " + f.code + " доп. данные (19 06): " + hex(e));
+                }
+                List<Integer> sn = EcuScanner.udsRequest(obd, "1904" + dtc + "FF", 3000);
+                if (sn != null && sn.size() > 5 && sn.get(0) == 0x59) {
+                    f.snap = true;
+                    AppLog.log("Все блоки: " + m.id() + " " + f.code + " снимок условий (19 04): " + hex(sn));
+                }
             }
             return;
         }
@@ -264,6 +292,44 @@ final class AllModules {
             m.refused = true;
             m.refuseWhy = EcuScanner.nrcRu(r.get(2));
         }
+    }
+
+    /** Три байта кода ошибки (для запросов 19 04 / 19 06) из записи «P2002-22». */
+    static String hex3(Fault f) {
+        if (f.ftb < 0 || f.code.length() < 5) return null;
+        char t = f.code.charAt(0);
+        int top = t == 'P' ? 0 : t == 'C' ? 1 : t == 'B' ? 2 : t == 'U' ? 3 : -1;
+        if (top < 0) return null;
+        try {
+            int d1 = Character.digit(f.code.charAt(1), 16), rest = Integer.parseInt(f.code.substring(2, 5), 16);
+            if (d1 < 0 || d1 > 3) return null;
+            int a = (top << 6) | (d1 << 4) | (rest >> 8), b = rest & 0xFF;
+            return String.format(Locale.ROOT, "%02X%02X%02X", a, b, f.ftb);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 3.13.2 (владелец: «добавь подробности ошибок, как у Alfa OBD»): байт статуса ошибки — ISO 14229-1, DTCStatusMask
+     * (названия битов — как в открытой библиотеке python-udsoncan, Dtc.Status).
+     */
+    static final String[] STATUS_BITS = {
+            "проверка не пройдена при последнем запуске проверки",            // 0 testFailed
+            "не пройдена в этом цикле работы",                                 // 1 testFailedThisOperationCycle
+            "ожидает подтверждения",                                            // 2 pendingDTC
+            "подтверждена (записана в память)",                                 // 3 confirmedDTC
+            "после последнего стирания проверка ещё не завершалась",           // 4 testNotCompletedSinceLastClear
+            "после последнего стирания хотя бы раз не прошла",                 // 5 testFailedSinceLastClear
+            "в этом цикле проверка ещё не завершена",                           // 6 testNotCompletedThisOperationCycle
+            "блок просит зажечь лампу неисправности"};                          // 7 warningIndicatorRequested
+
+    static String statusRu(int st) {
+        if (st < 0) return "";
+        List<String> l = new ArrayList<>();
+        for (int i = 0; i < 8; i++) if ((st & (1 << i)) != 0) l.add(STATUS_BITS[i]);
+        if ((st & 0x80) == 0) l.add("лампу не просит");
+        return String.join("; ", l);
     }
 
     /** Стереть ошибки блока. Возвращает null при успехе или причину. */
@@ -323,6 +389,7 @@ final class AllModules {
                 for (Fault f : m.faults) {
                     sb.append("  ").append(f.code).append(" (").append(f.state).append(") — ")
                             .append(faultText(m, f.code, make)).append("\n");
+                    if (f.status >= 0) sb.append("     статус: ").append(statusRu(f.status)).append("\n");
                 }
                 total += m.faults.size();
             }

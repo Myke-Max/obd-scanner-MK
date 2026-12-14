@@ -171,6 +171,8 @@ final class SimObd extends ObdConnection {
         String h = header;
         if (h.equals("DA10F1") && c.equals("3E00")) return "7E00";                          // 3.12: «Все блоки» — 29-битный адрес
         if (h.equals("DA10F1") && c.equals("1902FF")) return "5902FF" + "20022208";       // P2002-22 в памяти
+        if (h.equals("DA10F1") && c.equals("1906200222FF")) return "5906200222" + "08" + "0128";          // 3.13.2: доп. данные (демо)
+        if (h.equals("DA10F1") && c.equals("1904200222FF")) return "5904200222" + "08" + "0101" + "10000DDC";   // 3.13.2: снимок (демо)
         if (h.equals("DA10F1") && c.equals("22F197")) return "62F197" + ascii("MJD ENGINE");
         if (h.equals("DA10F1") && c.equals("22F187")) return "62F187" + ascii("DEMO-PART-0001");   // паспорт блока (демо)
         if (h.equals("DA10F1") && c.startsWith("22")) return fiat(c);

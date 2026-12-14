@@ -81,9 +81,30 @@ public class KinAndExtAddressTest {
         assertTrue(eng.title(), eng.title().contains("двигатель"));
         assertTrue(AllModules.powertrain(eng));
         assertEquals("P2002-22", eng.faults.get(0).code);
+        // 3.13.2: статус ошибки (ISO 14229-1): 08 — подтверждена, лампу не просит; тип неисправности 22; три байта для 19 04/19 06
+        assertEquals(0x08, eng.faults.get(0).status);
+        assertEquals(0x22, eng.faults.get(0).ftb);
+        assertEquals("200222", AllModules.hex3(eng.faults.get(0)));
+        assertTrue("доп. данные и снимок прочитаны", eng.faults.get(0).ext && eng.faults.get(0).snap);
+        assertEquals("подтверждена (записана в память); лампу не просит", AllModules.statusRu(0x08));
         assertEquals("DEMO-PART-0001", eng.ids.get("номер детали"));
         assertTrue(AllModules.report(found, "Fiat").contains("номер детали DEMO-PART-0001"));
         // не Fiat и 11-битный CAN — 29-битные адреса не ищем
         for (AllModules.Module m : AllModules.scan(new SimObd(), false, "Toyota", "Corolla")) assertFalse(m.ext);
+    }
+
+    @org.junit.Test
+    public void dtcStatusBits() {
+        // как у P0806 владельца в Alfa OBD: Test Failed, Pending, Confirmed, Test Not Completed This Monitoring Cycle, лампа — нет
+        String t = AllModules.statusRu(0x01 | 0x04 | 0x08 | 0x40);
+        org.junit.Assert.assertTrue(t, t.contains("проверка не пройдена") && t.contains("ожидает подтверждения") && t.contains("подтверждена")
+                && t.contains("в этом цикле проверка ещё не завершена") && t.contains("лампу не просит"));
+        org.junit.Assert.assertTrue(AllModules.statusRu(0x80).contains("блок просит зажечь лампу"));
+        AllModules.Fault c = new AllModules.Fault("C1234-64", "в памяти");
+        c.ftb = 0x64;
+        assertEquals("623464", AllModules.hex3(c));
+        AllModules.Fault u = new AllModules.Fault("U0100-00", "в памяти");
+        u.ftb = 0;
+        assertEquals("C10000", AllModules.hex3(u));
     }
 }

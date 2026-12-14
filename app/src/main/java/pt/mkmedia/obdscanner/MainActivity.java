@@ -3265,6 +3265,15 @@ public class MainActivity extends Activity {
                     TextView d = ui.text(AllModules.faultText(m, f.code, carMake()) + (ok ? "  ›" : ""), 13f, Ui.TEXT2, false);
                     d.setPadding(0, ui.dp(2), 0, ui.dp(8));
                     card.addView(d);
+                    if (f.status >= 0) {   // 3.13.2: статус ошибки по ISO 14229-1
+                        String more = "Статус: " + AllModules.statusRu(f.status) + "."
+                                + (f.ftb > 0 ? String.format(Locale.ROOT, " Тип неисправности %02X (последние цифры кода; расшифровка — в платном стандарте SAE J2012-DA и у производителя).", f.ftb) : "")
+                                + (f.ext || f.snap ? " Блок отдал " + (f.ext && f.snap ? "доп. данные и снимок условий" : f.ext ? "доп. данные" : "снимок условий")
+                                + " — записаны в журнал (что в них, описывает производитель; у Fiat описания закрыты)." : "");
+                        TextView st = ui.text(more, 12f, Ui.TEXT2, false);
+                        st.setPadding(0, 0, 0, ui.dp(8));
+                        card.addView(st);
+                    }
                     if (ok) {   // подробности кода (причины, признаки) — только если общее описание к блоку подходит
                         fr.setOnClickListener(v -> openCode(f.code));
                         d.setOnClickListener(v -> openCode(f.code));
