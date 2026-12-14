@@ -206,6 +206,7 @@ public class UiWalkTest {
                 {"perfScreen", "Разгон", "Таймер разгона"},
                 {"batteryScreen", "Аккумулятор", "Сейчас на разъёме"},
                 {"mode06Screen", "Тесты", "тестов", "Не пройдено"},
+                {"coldStartScreen", "Холодный запуск", "Начать"},
                 {"reportScreen", "Отчёт", "ОТЧЁТ OBD"},
                 {"historyScreen", "История", "ошибок", "История пуста"},
                 {"garageScreen", "Гараж", "Добавить машину"},

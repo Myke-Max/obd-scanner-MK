@@ -111,6 +111,11 @@ public class MainActivity extends Activity {
     private Checks.Mileage mileage = null;
     // 3.11: дизель — показатели одного чтения, выводы по этапам замеров, коротко для плитки
     private Map<String, ModelData.Value> dieselOnce = null;
+    // 3.13: запись холодного запуска (ColdStart)
+    private final List<ColdStart.Sample> coldSamples = new ArrayList<>();
+    private volatile boolean coldRunning = false;
+    private String coldNote = "";
+    private TextView coldStatusView, coldNowView;
     private final Map<String, List<DieselCheck.Finding>> dieselPhases = new java.util.LinkedHashMap<>();
     private final Map<String, Double> dieselDp = new java.util.HashMap<>();
     private String dieselShort = "";
@@ -3562,6 +3567,7 @@ public class MainActivity extends Activity {
                 + "Чего машина не отдаёт, того здесь нет. Двигатель лучше прогреть (вентилятор хоть раз включился).", 12.5f, Ui.TEXT2, false);
         intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
         c.addView(intro);
+        c.addView(ui.button("❄️  Холодный запуск — запись до прогрева", Ui.PRIMARY, false, () -> go(this::coldStartScreen)), ui.matchTop(0));
         if (dieselOnce == null) {
             LinearLayout prog = progressCard(s, "Читаю показатели дизеля…");
             c.addView(prog);
@@ -3672,6 +3678,140 @@ public class MainActivity extends Activity {
         TextView src = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Оценки ⚠/✓ — только там, где есть источник (он назван); остальное — цифры машины и код ошибки, который ставит сам блок.", 11f, Ui.TEXT2, false);
         src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(src);
+    }
+
+    /** 3.13 (владелец, Doblò 1.3 MJ: «на холодную плавают обороты»): запись холодного запуска до прогрева — ColdStart. */
+    private void coldStartScreen() {
+        LinearLayout c = page("Холодный запуск", null, null);
+        final int s = screen;
+        if (adapterBlocks(c)) return;
+        if (kline()) {
+            c.addView(klineCard("Холодный запуск"));
+            return;
+        }
+        TextView intro = ui.text("Для дизеля Fiat 1.3 MultiJet (блок Marelli). Мотор должен быть холодным — лучше после ночи.\n"
+                + "1) Нажмите «Начать», пока мотор ещё не заведён.\n"
+                + "2) Заведите мотор. Педали не трогайте, печку и свет не включайте.\n"
+                + "3) Приложение само примерно каждые 2 с записывает обороты, температуры, давление в рампе (команда и факт), "
+                + "регулятор ТНВД и поправки 4 форсунок — пока охлаждающая не дойдёт до 90 °C, 20 минут или пока не нажмёте «Стоп». "
+                + "Экран не гаснет; с этого экрана не уходите — запись остановится.\n"
+                + "Каждый замер сразу пишется в журнал.", 12.5f, Ui.TEXT2, false);
+        intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+        c.addView(intro);
+        coldStatusView = ui.text(coldRunning ? "Идёт запись…" : coldNote, 13.5f, Ui.PRIMARY, true);
+        c.addView(coldStatusView);
+        LinearLayout now = ui.card();
+        ColdStart.Sample lastS;
+        synchronized (coldSamples) {
+            lastS = coldSamples.isEmpty() ? null : coldSamples.get(coldSamples.size() - 1);
+        }
+        coldNowView = mono(lastS == null ? "Замеров ещё нет." : ColdStart.line(lastS));
+        now.addView(coldNowView);
+        c.addView(now, ui.matchTop(8));
+        String btn = coldRunning ? "■  Стоп" : coldSamples.isEmpty() ? "▶  Начать" : "▶  Начать заново";
+        c.addView(ui.button(btn, coldRunning ? Ui.ORANGE : Ui.GREEN, true, () -> {
+            if (coldRunning) {
+                coldRunning = false;
+                return;
+            }
+            synchronized (coldSamples) {
+                coldSamples.clear();
+            }
+            coldNote = "";
+            coldRunning = true;
+            liveRunning = false;
+            refresh();
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            final int s2 = screen;
+            worker.submit(() -> coldLoop(s2));
+        }), ui.matchTop(10));
+        if (coldRunning) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        List<ColdStart.Sample> copy;
+        synchronized (coldSamples) {
+            copy = new ArrayList<>(coldSamples);
+        }
+        if (!coldRunning && !copy.isEmpty()) {
+            c.addView(ui.label("Итог"));
+            LinearLayout sum = ui.card();
+            dieselFindings(sum, ColdStart.summary(copy));
+            c.addView(sum);
+            c.addView(ui.label("Замеры (примерно раз в 10 с)"));
+            LinearLayout tb = ui.card();
+            tb.addView(mono("   с | обороты | охлажд. | топливо | рампа команда/факт | ТНВД | поправки форсунок 1–4, мг/такт | напряжение\n"
+                    + ColdStart.table(copy)));
+            c.addView(tb);
+        }
+        TextView src = ui.text("Показатели — заводские Fiat Marelli (OBDb FIAT-Panda, CC BY-SA 4.0; тот же 1.3 MultiJet). 90 °C — нижняя граница "
+                + "рабочей температуры охлаждающей (уже используется в приложении). Поправки форсунок оцениваются только на прогретом: норма "
+                + "от −2 до +2 мг/такт на прогретом холостом (сервисная таблица Fiat, по fiatforum). На холодном — только сравнение цилиндров.", 11.5f, Ui.TEXT2, false);
+        src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(src);
+    }
+
+    /** Цикл записи холодного запуска (в фоне). */
+    private void coldLoop(int s) {
+        long t0 = System.currentTimeMillis();
+        int emptyRow = 0;
+        boolean ran = false;
+        String why = "Остановлено.";
+        AppLog.log("Холодный запуск: запись начата");
+        try {
+            while (coldRunning && screen == s) {
+                long tick = System.currentTimeMillis();
+                ColdStart.Sample x = ColdStart.read(obd, tick - t0);
+                if (x.empty()) {
+                    if (++emptyRow >= 3) {
+                        why = "Блок двигателя не отдал заводские показатели Fiat (3 раза подряд). Запись остановлена.";
+                        break;
+                    }
+                } else {
+                    emptyRow = 0;
+                    synchronized (coldSamples) {
+                        coldSamples.add(x);
+                    }
+                    final String ln = ColdStart.line(x);
+                    AppLog.log("Холодный запуск: " + ln);
+                    boolean on = !Double.isNaN(x.rpm) && x.rpm >= ColdStart.RUNNING_RPM;
+                    ran |= on;
+                    final String st = (on ? "Идёт запись · мотор работает" : "Идёт запись · заведите мотор") + " · замеров " + coldSamples.size();
+                    ui(() -> {
+                        if (screen != s) return;
+                        if (coldStatusView != null) coldStatusView.setText(st);
+                        if (coldNowView != null) coldNowView.setText(ln);
+                    });
+                    if (ColdStart.warm(x)) {
+                        why = ran ? "Мотор прогрелся до 90 °C — запись закончена." : "Мотор уже тёплый (90 °C и больше) — для этой проверки нужен холодный.";
+                        break;
+                    }
+                }
+                if (tick - t0 > ColdStart.MAX_MS) {
+                    why = "Прошло 20 минут — запись закончена.";
+                    break;
+                }
+                long sl = ColdStart.PERIOD_MS - (System.currentTimeMillis() - tick);
+                if (sl > 0) Thread.sleep(sl);
+            }
+            if (screen != s) why = "Запись остановлена: вы ушли с экрана.";
+        } catch (IOException e) {
+            AppLog.logError("холодный запуск", e);
+            connected = false;
+            why = "Связь с адаптером потеряна — запись остановлена.";
+        } catch (InterruptedException ignored) {
+        } finally {
+            coldRunning = false;
+            List<ColdStart.Sample> copy;
+            synchronized (coldSamples) {
+                copy = new ArrayList<>(coldSamples);
+            }
+            AppLog.log("Холодный запуск: конец — " + why + " Замеров " + copy.size());
+            if (!copy.isEmpty()) AppLog.log(ColdStart.report(copy));
+            final String w = why;
+            ui(() -> {
+                coldNote = w;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (screen == s) refresh();
+            });
+        }
     }
 
     private void mode06Screen() {
