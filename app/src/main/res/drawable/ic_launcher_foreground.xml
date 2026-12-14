@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 3.13.3: иконка приложения — прибор (шкала синий→бирюзовый→зелёный, оранжевая стрелка), цвета приложения (Ui.java) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M38.44,71.56 A22,22 0 1,1 69.56,71.56" android:fillColor="#00000000" android:strokeWidth="5" android:strokeLineCap="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="32" android:startY="60" android:endX="76" android:endY="60">
+                <item android:offset="0" android:color="#FF3D8BFF"/>
+                <item android:offset="0.5" android:color="#FF22C3E6"/>
+                <item android:offset="1" android:color="#FF2ECC8F"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M43.75,66.25 L41.63,68.37 M39.50,56.00 L36.50,56.00 M43.75,45.75 L41.63,43.63 M54.00,41.50 L54.00,38.50 M64.25,45.75 L66.37,43.63 M68.50,56.00 L71.50,56.00 M64.25,66.25 L66.37,68.37 " android:strokeColor="#80E6EDF7" android:strokeWidth="1.4" android:strokeLineCap="round"/>
+    <path android:pathData="M63.00,40.41 L55.91,57.10 L52.00,59.46 L52.09,54.90 Z" android:fillColor="#FFFFA62B"/>
+    <path android:pathData="M50.4,56 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0" android:fillColor="#FFE6EDF7"/>
+    <path android:pathData="M52.6,56 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" android:fillColor="#FF0B0E14"/>
+</vector>
