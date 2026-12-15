@@ -485,6 +485,8 @@ public class MainActivity extends Activity {
         BluetoothDevice last = null;
         String lastAddr = prefs().getString("last_bt_addr", "");
         boolean btOn = ad != null && ad.isEnabled();
+        AppLog.log("Экран подключения: Bluetooth " + (ad == null ? "нет в телефоне" : btOn ? "включён" : "выключен"));
+        watchBluetooth();
         if (btOn) {
             try {
                 for (BluetoothDevice d : ad.getBondedDevices()) {
@@ -499,7 +501,17 @@ public class MainActivity extends Activity {
         if (!btOn) {
             LinearLayout w = ui.card();
             w.addView(ui.text("Bluetooth выключен", 16f, Ui.ORANGE, true));
-            w.addView(ui.text("Включите Bluetooth в шторке телефона и вернитесь на этот экран.", 13f, Ui.TEXT2, false));
+            TextView wt = ui.text("Включите его — список адаптеров появится здесь сам.", 13f, Ui.TEXT2, false);
+            wt.setPadding(0, ui.dp(2), 0, ui.dp(12));
+            w.addView(wt);
+            if (ad != null) w.addView(ui.button("Включить Bluetooth", Ui.PRIMARY, true, () -> {
+                try {
+                    startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), 5);
+                } catch (RuntimeException e) {
+                    AppLog.log("Bluetooth: не открылось включение: " + e);
+                    toast("Включите Bluetooth в шторке телефона.");
+                }
+            }));
             c.addView(w);
         }
         if (last != null) {
@@ -4566,8 +4578,48 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 3.14.3 (владелец, скрин 14:58: экран подключения писал «Bluetooth выключен», хотя его уже включили): экран подключения
+     * обновляется сам, когда Bluetooth включили, и при возврате в приложение.
+     */
+    private android.content.BroadcastReceiver btReceiver;
+
+    private void watchBluetooth() {
+        if (btReceiver != null) return;
+        btReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ctx, Intent i) {
+                int st = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
+                AppLog.log("Bluetooth: состояние " + st);
+                if ((st == BluetoothAdapter.STATE_ON || st == BluetoothAdapter.STATE_OFF) && stack.peek() == connectPage) refresh();
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(btReceiver, f, Context.RECEIVER_EXPORTED);
+        else registerReceiver(btReceiver, f);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (stack.peek() == connectPage) refresh();
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == 5 && stack.peek() == connectPage) refresh();
+    }
+
     @Override
     protected void onDestroy() {
+        if (btReceiver != null) {
+            try {
+                unregisterReceiver(btReceiver);
+            } catch (RuntimeException e) {
+                AppLog.log("Bluetooth: приёмник уже снят: " + e);
+            }
+        }
         liveRunning = false;
         engineStop = true;
         if (usbReceiver != null) {
