@@ -119,7 +119,10 @@ public class MainActivity extends Activity {
     private final List<ColdStart.Sample> coldSamples = new ArrayList<>();
     private volatile boolean coldRunning = false;
     private String coldNote = "";
-    private TextView coldStatusView, coldNowView;
+    private TextView coldStatusView, coldNowView, coldTimeView, coldCoolView;
+    private MeterView coldCoolMeter;
+    private Ui.Metric coldRpm, coldRail, coldFuel, coldVolt;
+    private InjectorView coldInj;
     private final Map<String, List<DieselCheck.Finding>> dieselPhases = new java.util.LinkedHashMap<>();
     private final Map<String, Double> dieselDp = new java.util.HashMap<>();
     private String dieselShort = "";
@@ -453,21 +456,98 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 3.7: адаптеры любого подключения — Bluetooth, Bluetooth LE, Wi‑Fi, USB — и демо-машина. */
+    /**
+     * 3.14 (владелец: «меню Bluetooth напихано всё подряд — ничего не понятно»): экран подключения. Сверху — последний адаптер
+     * одной кнопкой, дальше — только адаптеры OBD из связанных устройств (наушники и прочее спрятаны), внизу — другие способы.
+     */
     private void chooseDevice() {
-        String[] types = {
-                "🔵 Bluetooth\nбольшинство адаптеров ELM327, OBDLink LX и MX+",
-                "📶 Bluetooth LE (4.0 / 5.0)\nадаптеры, которых нет в списке связанных, например OBDLink CX",
-                "📡 Wi‑Fi\nадаптеры со своей сетью Wi‑Fi (обычно 192.168.0.10)",
-                "🔌 USB-кабель\nчерез переходник OTG: ELM327 USB, OBDLink SX/EX",
-                "🧪 Демо-машина\nпроверить приложение без машины и адаптера"};
-        new AlertDialog.Builder(this).setTitle("Как подключён адаптер?").setItems(types, (d, i) -> {
-            if (i == 0) chooseClassic();
-            else if (i == 1) startBle();
-            else if (i == 2) askWifi();
-            else if (i == 3) chooseUsb();
-            else connectDemo();
-        }).show();
+        showAllBt = false;
+        go(connectPage);
+    }
+
+    private final Runnable connectPage = this::connectScreen;
+
+    /** После подключения — уйти с экрана подключения туда, откуда пришли. */
+    private void leaveConnectPage() {
+        if (stack.peek() == connectPage && stack.size() > 1) {
+            stack.pop();
+            screen++;
+        }
+    }
+
+    private boolean showAllBt = false;
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private void connectScreen() {
+        LinearLayout c = page("Подключение", null, null);
+        BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+        List<BluetoothDevice> obdList = new ArrayList<>(), other = new ArrayList<>();
+        BluetoothDevice last = null;
+        String lastAddr = prefs().getString("last_bt_addr", "");
+        boolean btOn = ad != null && ad.isEnabled();
+        if (btOn) {
+            try {
+                for (BluetoothDevice d : ad.getBondedDevices()) {
+                    if (d.getAddress().equals(lastAddr)) last = d;
+                    else if (looksLikeObd(d)) obdList.add(d);
+                    else other.add(d);
+                }
+            } catch (SecurityException e) {
+                AppLog.log("Bluetooth: нет разрешения на список устройств: " + e.getMessage());
+            }
+        }
+        if (!btOn) {
+            LinearLayout w = ui.card();
+            w.addView(ui.text("Bluetooth выключен", 16f, Ui.ORANGE, true));
+            w.addView(ui.text("Включите Bluetooth в шторке телефона и вернитесь на этот экран.", 13f, Ui.TEXT2, false));
+            c.addView(w);
+        }
+        if (last != null) {
+            final BluetoothDevice ld = last;
+            c.addView(ui.label("Последний адаптер"));
+            LinearLayout card = ui.card();
+            card.addView(ui.text(nameOf(ld), 18f, Ui.TEXT, true));
+            TextView sub = ui.text("Bluetooth · " + ld.getAddress(), 12.5f, Ui.TEXT2, false);
+            sub.setPadding(0, ui.dp(2), 0, ui.dp(12));
+            card.addView(sub);
+            card.addView(ui.button("Подключить", Ui.PRIMARY, true, () -> connect(ld)));
+            c.addView(card);
+        }
+        if (btOn) {
+            c.addView(ui.label(last != null ? "Другие адаптеры OBD" : "Адаптеры OBD"));
+            if (obdList.isEmpty()) {
+                c.addView(ui.text(last != null ? "Других адаптеров OBD среди связанных нет."
+                        : "Среди связанных устройств адаптера OBD не видно. Свяжите адаптер в настройках Bluetooth телефона (PIN обычно 1234 "
+                        + "или 0000) или посмотрите все устройства ниже.", 13f, Ui.TEXT2, false));
+            }
+            for (BluetoothDevice d : obdList) c.addView(ui.listRow("🔵", Ui.PRIMARY, nameOf(d), "Bluetooth · " + d.getAddress(), () -> connect(d)));
+            if (!other.isEmpty()) {
+                if (showAllBt) {
+                    c.addView(ui.label("Остальные устройства Bluetooth"));
+                    for (BluetoothDevice d : other) c.addView(ui.listRow(null, Ui.TEXT2, nameOf(d), d.getAddress(), () -> connect(d)));
+                } else {
+                    c.addView(ui.listRow(null, Ui.TEXT2, "Показать остальные устройства (" + other.size() + ")",
+                            "Наушники, часы и прочее — если адаптер называется необычно", () -> {
+                                showAllBt = true;
+                                refresh();
+                            }));
+                }
+            }
+        }
+        c.addView(ui.label("Другие способы"));
+        c.addView(ui.listRow("📶", Ui.CYAN, "Bluetooth LE", "Адаптер не в списке связанных (например OBDLink CX)", this::startBle));
+        c.addView(ui.listRow("📡", Ui.PURPLE, "Wi‑Fi", "Адаптер со своей сетью Wi‑Fi", this::askWifi));
+        c.addView(ui.listRow("🔌", Ui.ORANGE, "USB-кабель", "Через переходник OTG", this::chooseUsb));
+        c.addView(ui.listRow("🧪", Ui.GREEN, "Демо-машина", "Попробовать без машины", this::connectDemo));
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private static String nameOf(BluetoothDevice d) {
+        try {
+            return d.getName() != null ? d.getName() : "Без имени";
+        } catch (SecurityException e) {
+            return "Без имени";
+        }
     }
 
     private void chooseClassic() {
@@ -666,6 +746,7 @@ public class MainActivity extends Activity {
                 for (String x : SimObd.covers()) sb.append("• ").append(x).append("\n");
                 new AlertDialog.Builder(this).setTitle("🧪 Демо-машина подключена").setMessage(sb.toString().trim())
                         .setPositiveButton("Понятно", null).show();
+                leaveConnectPage();
                 refresh();
             });
         });
@@ -683,6 +764,7 @@ public class MainActivity extends Activity {
     }
 
     private void connect(BluetoothDevice dev) {
+        prefs().edit().putString("last_bt_addr", dev.getAddress()).apply();   // 3.14: последний адаптер — первым на экране подключения
         connectWith(dev.getName() != null ? dev.getName() : dev.getAddress(), c -> c.connect(dev),
                 "Адаптер связан с телефоном в настройках Bluetooth.");
     }
@@ -719,12 +801,13 @@ public class MainActivity extends Activity {
                 voltage = obd.send("ATRV", 1500).replace(">", "").trim();
                 protocol = obd.send("ATDP", 1500).replace(">", "").replace("AUTO,", "").trim();
                 if (c.carResponding) {
-                    String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                    String vin = readVin();
                     if (VehicleCatalog.validVin(vin)) lastVin = vin;
                     ui(this::matchCarByVin);
                 }
                 ui(() -> {
                     wait.dismiss();
+                    leaveConnectPage();
                     if (!c.carResponding) {
                         new AlertDialog.Builder(this).setTitle("Машина не отвечает")
                                 .setMessage("Адаптер подключён, но машина молчит. Включите зажигание до упора (должна загореться приборная панель) или заведите двигатель и подключитесь снова.")
@@ -744,6 +827,40 @@ public class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    /**
+     * 3.14 (журнал Doblò 15.12: на 09 02 машина отдаёт 17 пробелов): VIN по стандарту, а если пусто — из блока двигателя
+     * (UDS 22 F190, ISO 14229-1; на CAN 29 бит — адрес 18DA10F1, иначе 7E0).
+     */
+    private String readVin() throws IOException {
+        String vin = ObdParser.parseVin(obd.send("0902", 6000));
+        if (VehicleCatalog.validVin(vin) || !obd.can) return vin;
+        try {
+            ModelData.physicalMode(obd);
+            if (obd.can29) ModelData.address(obd, "DA10", "10");
+            else ModelData.address(obd, "7E0", "7E8");
+            String v = vinFromUds(EcuScanner.udsRequest(obd, "22F190", 2000));
+            if (VehicleCatalog.validVin(v)) {
+                AppLog.log("VIN из блока двигателя (22 F190): " + v);
+                return v;
+            }
+            AppLog.log("VIN: ни 09 02, ни 22 F190 не дали номер");
+        } finally {
+            ModelData.normalMode(obd, "VIN");
+        }
+        return vin;
+    }
+
+    /** Ответ 62 F1 90 + 17 знаков → VIN (или "" ). */
+    static String vinFromUds(List<Integer> r) {
+        if (r == null || r.size() < 20 || r.get(0) != 0x62 || r.get(1) != 0xF1 || r.get(2) != 0x90) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 3; i < r.size(); i++) {
+            int ch = r.get(i);
+            if (ch >= 0x30 && ch <= 0x5A) sb.append((char) ch);
+        }
+        return sb.toString().trim();
     }
 
     /** По VIN найти машину в гараже; новой — предложить добавить (марка и год по VIN). */
@@ -836,7 +953,7 @@ public class MainActivity extends Activity {
         c.addView(ui.listRow("🔎", Ui.GREEN, "Определить автоматически", "Прочитать VIN из машины: марка и год определятся сами", () -> {
             if (!needConnection()) return;
             runTask(() -> {
-                String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                String vin = readVin();
                 ui(() -> {
                     if (VehicleCatalog.validVin(vin)) {
                         lastVin = vin;
@@ -1159,7 +1276,7 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         DtcDatabase.preload();   // описания кодов — заранее, не в главном потоке
         if (lastVin.isEmpty()) {
-            String vin = ObdParser.parseVin(obd.send("0902", 6000));
+            String vin = readVin();
             if (VehicleCatalog.validVin(vin)) lastVin = vin;
         }
         String vin = lastVin;   // VIN в отчёте — в шапке (buildReportText)
@@ -1191,7 +1308,7 @@ public class MainActivity extends Activity {
             found.add(new ArrayList<>(codes));
             AppLog.log("Ошибки режим " + sec[0] + ": " + codes);
             sb.append(sec[1]).append(":\n");
-            if (codes.isEmpty()) sb.append(got.isEmpty() ? "  — машина не ответила —\n" : "  — нет —\n");
+            if (codes.isEmpty()) sb.append(!got.isEmpty() ? "  — нет —\n" : sec[0].equals("0A") ? "  — машина не поддерживает (обычно у машин не для США) —\n" : "  — машина не ответила —\n");
             for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code, carMake())).append("\n");
             sb.append("\n");
         }
@@ -2424,7 +2541,7 @@ public class MainActivity extends Activity {
         c.addView(load);
         runTask(() -> {
             List<String[]> rows = new ArrayList<>();
-            String vin = ObdParser.parseVin(obd.send("0902", 6000));
+            String vin = readVin();
             if (VehicleCatalog.validVin(vin)) lastVin = vin;
             rows.add(new String[]{"VIN", vin.isEmpty() ? "не отдаёт" : vin});
             if (VehicleCatalog.validVin(vin)) {
@@ -2487,7 +2604,7 @@ public class MainActivity extends Activity {
             out.setText("Начинаю…");
             runTask(() -> {
                 if (lastVin.isEmpty()) {
-                    String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                    String vin = readVin();
                     if (VehicleCatalog.validVin(vin)) lastVin = vin;
                 }
                 Progress.listener = t -> onScreen(s, () -> out.setText("Идёт опрос. Двигатель не заводить, зажигание не выключать.\n\n" + t));
@@ -3215,7 +3332,7 @@ public class MainActivity extends Activity {
                 pt.setText("Начинаю…");
                 runTask(() -> {
                     if (lastVin.isEmpty()) {
-                        String vin = ObdParser.parseVin(obd.send("0902", 6000));
+                        String vin = readVin();
                         if (VehicleCatalog.validVin(vin)) lastVin = vin;
                     }
                     Garage.Car car = Garage.current(this);
@@ -3636,6 +3753,10 @@ public class MainActivity extends Activity {
     }
 
     /** 3.13.1 (владелец: «тесты — отдельно, а не в дизеле»): замеры дизеля на холостом / 2500 об/мин / в движении — бывшая часть экрана «Дизель». */
+    /** 3.14 (владелец: «не понимаю, когда начался, закончился, когда нажимать следующий»; «просто текст — сделай современно»). */
+    private int dieselSel = -1;
+    private volatile boolean dieselBusy = false;
+
     private void dieselPhasesScreen() {
         LinearLayout c = page("Замеры дизеля", null, null);
         final int s = screen;
@@ -3644,109 +3765,180 @@ public class MainActivity extends Activity {
             c.addView(klineCard("Замеры дизеля"));
             return;
         }
-        TextView why = ui.text("Как ведут себя давление топлива в рампе, клапан EGR, турбина (наддув), расход воздуха и сажевый фильтр "
-                + "на холостом, на 2500 об/мин и при разгоне. Для дизелей с поддержкой стандарта OBD (чаще Евро-6).", 13f, Ui.TEXT, false);
-        why.setPadding(ui.dp(4), 0, 0, ui.dp(8));
-        c.addView(why);
-        TextView how = ui.text("1) «Холостой» — двигатель прогрет, нейтраль, ничего не нажимать.\n2) «2500 об/мин» — на нейтрали держите педалью 2500 об/мин.\n"
-                + "3) «В движении» — 2–3 разгона на 2-3 передаче. Телефон держит пассажир или он на держателе: за рулём не смотрите в телефон.\n"
-                + "Приложение само ждёт нужных оборотов и делает замеры — следите за строкой состояния.", 12.5f, Ui.TEXT2, false);
-        how.setPadding(ui.dp(4), 0, 0, ui.dp(8));
-        c.addView(how);
-        TextView status = ui.text(dieselStatus.isEmpty() ? "Начните с «Холостой»: мотор прогрет, машина стоит, ничего не нажимайте." : dieselStatus,
-                13.5f, Ui.PRIMARY, true);
-        c.addView(status);
-        LinearLayout res = ui.card();
-        List<DieselCheck.Finding> shown = new ArrayList<>();
-        for (List<DieselCheck.Finding> l : dieselPhases.values()) shown.addAll(l);
-        DieselCheck.Finding cmp = DieselCheck.dpfCompare(dieselDp.getOrDefault(DieselCheck.IDLE, Double.NaN), dieselDp.getOrDefault(DieselCheck.HIGH, Double.NaN));
-        if (cmp != null) shown.add(cmp);
-        if (shown.isEmpty()) res.addView(ui.text("Замеров ещё не было.", 13f, Ui.TEXT2, false));
-        else dieselFindings(res, shown);
-        final boolean[] busy = {false};
-        String[][] phases = {{DieselCheck.IDLE, "Холостой (20 с)", "20", "Холостой"}, {DieselCheck.HIGH, "2500 об/мин (15 с)", "15", "2500 об/мин"},
-                {DieselCheck.DRIVE, "В движении (60 с)", "60", "В движении"}};
-        for (int pi = 0; pi < phases.length; pi++) {
-            final String[] ph = phases[pi];
-            final String next = pi + 1 < phases.length ? phases[pi + 1][3] : "";
-            boolean done = dieselPhases.containsKey(ph[0]);
-            c.addView(ui.button((done ? "✓  " + ph[3] + " — готово, повторить" : "▶  " + ph[1]), done ? Ui.TEXT2 : Ui.GREEN, false, () -> {
-                if (busy[0]) {
-                    toast("Сейчас идёт другой этап — дождитесь его конца.");
-                    return;
-                }
-                busy[0] = true;
-                status.setText("Этап «" + ph[3] + "» начат…");
-                final String phase = ph[0];
-                final int secs = Integer.parseInt(ph[2]);
-                liveRunning = false;
-                worker.submit(() -> {
-                    DieselCheck.Session ses = null;
-                    try {
-                        ses = new DieselCheck.Session(obd);
-                        List<DieselCheck.Sample> got = new ArrayList<>();
-                        long waitEnd = System.currentTimeMillis() + 90000;   // ждать нужных оборотов — до 1,5 минуты
-                        long end = 0;
-                        int noRpm = 0;
-                        boolean silent = false;
-                        while (screen == s && System.currentTimeMillis() < waitEnd) {
-                            DieselCheck.Sample quick = ses.sample(false);
-                            noRpm = Double.isNaN(quick.rpm) ? noRpm + 1 : 0;
-                            if (noRpm >= 15) {
-                                silent = true;
-                                AppLog.log("Дизель, этап " + phase + ": машина не отдаёт обороты — этап остановлен");
-                                break;
-                            }
-                            boolean fit = DieselCheck.fits(phase, quick);
-                            if (fit && end == 0) end = System.currentTimeMillis() + secs * 1000L;
-                            if (end > 0 && System.currentTimeMillis() > end) break;
-                            String rpmTxt = Double.isNaN(quick.rpm) ? "—" : String.format(Locale.ROOT, "%.0f", quick.rpm);
-                            if (fit) {
-                                got.add(ses.sample(true));
-                                long left = Math.max(0, (end - System.currentTimeMillis()) / 1000);
-                                String st = String.format(Locale.ROOT, "Замер: %s об/мин · замеров %d · ещё %d с", rpmTxt, got.size(), left);
-                                onScreen(s, () -> status.setText(st));
-                            } else {
-                                String need = DieselCheck.IDLE.equals(phase) ? "холостой 500–1000 об/мин, машина стоит"
-                                        : DieselCheck.HIGH.equals(phase) ? "держите 2200–2800 об/мин на нейтрали" : "заведите двигатель";
-                                String st = "Жду: " + need + " (сейчас " + rpmTxt + " об/мин)";
-                                onScreen(s, () -> status.setText(st));
-                                Thread.sleep(300);
-                            }
-                        }
-                        final String msg = silent ? "Этап «" + ph[3] + "» не сделан: машина не отдаёт обороты. Пришлите журнал."
-                                : got.isEmpty() ? "Этап «" + ph[3] + "» не сделан: нужных оборотов не было 1,5 минуты. Нажмите ещё раз."
-                                : "✓ Этап «" + ph[3] + "» готов: замеров " + got.size() + ". Результат — ниже."
-                                        + (next.isEmpty() ? " Все этапы пройдены." : " Следующий — «" + next + "».");
-                        List<DieselCheck.Finding> fs = DieselCheck.analyzePhase(phase, got);
-                        double dp = 0;
-                        int n = 0;
-                        for (DieselCheck.Sample x : got) if (!Double.isNaN(x.dpfDp)) { dp += x.dpfDp; n++; }
-                        final double dpAvg = n == 0 ? Double.NaN : dp / n;
-                        AppLog.log("Дизель, этап " + phase + ": замеров " + got.size() + ", выводов " + fs.size());
-                        final boolean any = !got.isEmpty();
-                        ui(() -> {
-                            dieselStatus = msg;
-                            if (any) dieselPhases.put(phase, fs);
-                            if (!Double.isNaN(dpAvg)) dieselDp.put(phase, dpAvg);
-                            if (screen == s) refresh();
-                        });
-                    } catch (IOException e) {
-                        AppLog.logError("дизель: замеры", e);
-                        connected = false;
-                        toast("Связь с адаптером потеряна.");
-                    } catch (InterruptedException ignored) {
-                    } finally {
-                        if (ses != null) ses.close();
-                        busy[0] = false;
-                    }
-                });
-            }), ui.matchTop(8));
+        final String[][] ph = {
+                {DieselCheck.IDLE, "Холостой", "20", "Мотор прогрет, нейтраль, машина стоит. Ничего не нажимайте."},
+                {DieselCheck.HIGH, "2500 об/мин", "15", "На нейтрали держите педалью около 2500 об/мин."},
+                {DieselCheck.DRIVE, "В движении", "60", "2–3 разгона на 2-й или 3-й передаче. Телефон — на держателе, на экран за рулём не смотрите."}};
+        boolean[] done = new boolean[ph.length];
+        String[] names = new String[ph.length];
+        for (int i = 0; i < ph.length; i++) {
+            done[i] = dieselPhases.containsKey(ph[i][0]);
+            names[i] = ph[i][1];
         }
-        c.addView(res, ui.matchTop(12));
-        TextView src = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Оценки ⚠/✓ — только там, где есть источник (он назван); остальное — цифры машины и код ошибки, который ставит сам блок.", 11f, Ui.TEXT2, false);
+        if (dieselSel < 0 || dieselSel >= ph.length) {
+            dieselSel = 0;
+            for (int i = 0; i < ph.length; i++) if (!done[i]) { dieselSel = i; break; }
+        }
+        final int sel = dieselSel;
+        TextView intro = ui.text("Давление во впуске, расход воздуха, турбина и топливо — на холостом, на 2500 об/мин и в разгоне. "
+                + "Приложение само ждёт нужных оборотов.", 12.5f, Ui.TEXT2, false);
+        intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+        c.addView(intro);
+        c.addView(ui.stepper(names, sel, done, k -> {
+            if (dieselBusy) {
+                toast("Идёт замер — дождитесь его конца.");
+                return;
+            }
+            dieselSel = k;
+            refresh();
+        }));
+        LinearLayout step = ui.card();
+        step.addView(ui.text("Этап " + (sel + 1) + " из " + ph.length + " · " + ph[sel][1] + " · " + ph[sel][2] + " с", 16f, Ui.TEXT, true));
+        TextView ins = ui.text(ph[sel][3], 13.5f, Ui.TEXT2, false);
+        ins.setPadding(0, ui.dp(4), 0, ui.dp(10));
+        step.addView(ins);
+        TextView status = ui.text(dieselBusy ? "Идёт замер…" : dieselStatus.isEmpty() ? "Нажмите «Начать этап»." : dieselStatus, 14f, Ui.PRIMARY, true);
+        step.addView(status);
+        MeterView prog = new MeterView(this);
+        step.addView(prog, ui.matchTop(8));
+        final TextView[] btn = new TextView[1];
+        btn[0] = ui.button(dieselBusy ? "Идёт замер…" : done[sel] ? "↻  Повторить этап" : "▶  Начать этап", Ui.GREEN, true, () -> {
+            if (dieselBusy) {
+                toast("Идёт замер — дождитесь его конца.");
+                return;
+            }
+            dieselBusy = true;
+            btn[0].setText("Идёт замер…");
+            status.setText("Этап «" + ph[sel][1] + "» начат — жду нужных оборотов…");
+            prog.set(0, Ui.PRIMARY);
+            runDieselPhase(s, ph, sel, status, prog);
+        });
+        step.addView(btn[0], ui.matchTop(12));
+        c.addView(step, ui.matchTop(10));
+        dRpm = ui.metric("ОБОРОТЫ", "об/мин", Ui.CYAN, true);
+        dMap = ui.metric("ДАВЛЕНИЕ ВО ВПУСКЕ", "кПа", Ui.PURPLE, false);
+        c.addView(ui.pair(dRpm.view, dMap.view), ui.matchTop(10));
+        dMaf = ui.metric("РАСХОД ВОЗДУХА", "г/с", Ui.GREEN, false);
+        dVgt = ui.metric("ТУРБИНА: ФАКТ", "%", Ui.ORANGE, false);
+        c.addView(ui.pair(dMaf.view, dVgt.view));
+        for (int i = 0; i < ph.length; i++) {
+            List<DieselCheck.Finding> fs = dieselPhases.get(ph[i][0]);
+            if (fs == null) continue;
+            c.addView(ui.label("✓ " + ph[i][1]));
+            LinearLayout rc = ui.card();
+            dieselFindings(rc, fs);
+            c.addView(rc);
+        }
+        DieselCheck.Finding cmp = DieselCheck.dpfCompare(dieselDp.getOrDefault(DieselCheck.IDLE, Double.NaN), dieselDp.getOrDefault(DieselCheck.HIGH, Double.NaN));
+        if (cmp != null) {
+            c.addView(ui.label("Сажевый фильтр"));
+            LinearLayout rc = ui.card();
+            dieselFindings(rc, java.util.Collections.singletonList(cmp));
+            c.addView(rc);
+        }
+        TextView src = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Оценки ⚠/✓ — только там, "
+                + "где есть источник (он назван); остальное — цифры машины и код ошибки, который ставит сам блок.", 11.5f, Ui.TEXT2, false);
         src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(src);
+    }
+
+    private Ui.Metric dRpm, dMap, dMaf, dVgt;
+
+    /** Замер одного этапа в фоне: ждёт нужных оборотов, потом secs секунд пишет замеры, обновляя панель. */
+    private void runDieselPhase(int s, String[][] ph, int sel, TextView status, MeterView prog) {
+        final String phase = ph[sel][0], name = ph[sel][1];
+        final int secs = Integer.parseInt(ph[sel][2]);
+        final String next = sel + 1 < ph.length ? ph[sel + 1][1] : "";
+        liveRunning = false;
+        worker.submit(() -> {
+            DieselCheck.Session ses = null;
+            String msg = "";
+            List<DieselCheck.Sample> got = new ArrayList<>();
+            try {
+                ses = new DieselCheck.Session(obd);
+                long waitEnd = System.currentTimeMillis() + 90000;   // ждать нужных оборотов — до 1,5 минуты
+                long end = 0;
+                int noRpm = 0;
+                boolean silent = false;
+                while (screen == s && System.currentTimeMillis() < waitEnd) {
+                    DieselCheck.Sample quick = ses.sample(false);
+                    noRpm = Double.isNaN(quick.rpm) ? noRpm + 1 : 0;
+                    if (noRpm >= 15) {
+                        silent = true;
+                        AppLog.log("Дизель, этап " + phase + ": машина не отдаёт обороты — этап остановлен");
+                        break;
+                    }
+                    final double rpm = quick.rpm;
+                    boolean fit = DieselCheck.fits(phase, quick);
+                    if (fit && end == 0) end = System.currentTimeMillis() + secs * 1000L;
+                    if (end > 0 && System.currentTimeMillis() > end) break;
+                    final String rpmTxt = num(rpm, "%.0f");
+                    if (fit) {
+                        DieselCheck.Sample x = ses.sample(true);
+                        got.add(x);
+                        long left = Math.max(0, (end - System.currentTimeMillis()) / 1000);
+                        final double frac = 1 - left / (double) secs;
+                        final String st = String.format(Locale.ROOT, "Замер идёт · осталось %d с · замеров %d", left, got.size());
+                        onScreen(s, () -> {
+                            status.setText(st);
+                            prog.set(frac, Ui.GREEN);
+                            dieselShow(x);
+                        });
+                    } else {
+                        String need = DieselCheck.IDLE.equals(phase) ? "холостой 500–1000 об/мин, машина стоит"
+                                : DieselCheck.HIGH.equals(phase) ? "держите 2200–2800 об/мин на нейтрали" : "заведите двигатель";
+                        final String st = "Жду: " + need + " · сейчас " + rpmTxt + " об/мин";
+                        onScreen(s, () -> {
+                            status.setText(st);
+                            if (dRpm != null) {
+                                dRpm.set(rpmTxt, null);
+                                if (!Double.isNaN(rpm)) dRpm.spark.add(rpm);
+                            }
+                        });
+                        Thread.sleep(300);
+                    }
+                }
+                msg = silent ? "Этап «" + name + "» не сделан: машина не отдаёт обороты. Пришлите журнал."
+                        : got.isEmpty() ? "Этап «" + name + "» не сделан: нужных оборотов не было 1,5 минуты. Нажмите ещё раз."
+                        : "✓ Этап «" + name + "» готов: замеров " + got.size() + ". Результат — ниже."
+                                + (next.isEmpty() ? " Все этапы пройдены." : " Следующий — «" + next + "».");
+            } catch (IOException e) {
+                AppLog.logError("дизель: замеры", e);
+                connected = false;
+                msg = "Связь с адаптером потеряна — этап не закончен.";
+            } catch (InterruptedException ignored) {
+            } finally {
+                if (ses != null) ses.close();
+            }
+            List<DieselCheck.Finding> fs = DieselCheck.analyzePhase(phase, got);
+            double dp = 0;
+            int n = 0;
+            for (DieselCheck.Sample x : got) if (!Double.isNaN(x.dpfDp)) { dp += x.dpfDp; n++; }
+            final double dpAvg = n == 0 ? Double.NaN : dp / n;
+            final boolean any = !got.isEmpty();
+            final String m = msg;
+            AppLog.log("Дизель, этап " + phase + ": замеров " + got.size() + ", выводов " + fs.size());
+            ui(() -> {
+                dieselBusy = false;
+                dieselStatus = m;
+                if (any) {
+                    dieselPhases.put(phase, fs);
+                    if (!next.isEmpty()) dieselSel = sel + 1;
+                }
+                if (!Double.isNaN(dpAvg)) dieselDp.put(phase, dpAvg);
+                if (screen == s) refresh();
+            });
+        });
+    }
+
+    private void dieselShow(DieselCheck.Sample x) {
+        if (dRpm == null) return;
+        dRpm.set(num(x.rpm, "%.0f"), Double.isNaN(x.speed) ? "" : num(x.speed, "%.0f") + " км/ч");
+        if (!Double.isNaN(x.rpm)) dRpm.spark.add(x.rpm);
+        double map = !Double.isNaN(x.map) ? x.map : x.fiatBoost;
+        dMap.set(num(map, "%.0f"), Double.isNaN(map) ? "" : String.format(Locale.ROOT, "наддув %+.2f бар", (map - 101.3) / 100));
+        dMaf.set(num(x.maf, "%.1f"), Double.isNaN(x.iat) ? "" : "воздух " + num(x.iat, "%.0f") + " °C");
+        dVgt.set(num(x.vgtAct, "%.1f"), Double.isNaN(x.vgtCmd) ? "" : "задано " + num(x.vgtCmd, "%.1f") + " %");
     }
 
     /** 3.13.1 (владелец: «такого рода тесты — отдельная кнопка „Тесты“, всё по смыслу»): все проверки с замерами в одном месте. */
@@ -3780,25 +3972,65 @@ public class MainActivity extends Activity {
             c.addView(klineCard("Холодный запуск"));
             return;
         }
-        TextView intro = ui.text("Для дизеля Fiat 1.3 MultiJet (блок Marelli). Мотор должен быть холодным — лучше после ночи.\n"
-                + "1) Нажмите «Начать», пока мотор ещё не заведён.\n"
-                + "2) Заведите мотор. Педали не трогайте, печку и свет не включайте.\n"
-                + "3) Приложение само примерно каждые 2 с записывает обороты, температуры, давление в рампе (команда и факт), "
-                + "регулятор ТНВД и поправки 4 форсунок — пока охлаждающая не дойдёт до 90 °C, 20 минут или пока не нажмёте «Стоп». "
-                + "Экран не гаснет; с этого экрана не уходите — запись остановится.\n"
-                + "Каждый замер сразу пишется в журнал.", 12.5f, Ui.TEXT2, false);
-        intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
-        c.addView(intro);
-        coldStatusView = ui.text(coldRunning ? "Идёт запись…" : coldNote, 13.5f, Ui.PRIMARY, true);
-        c.addView(coldStatusView);
-        LinearLayout now = ui.card();
-        ColdStart.Sample lastS;
+        List<ColdStart.Sample> have;
         synchronized (coldSamples) {
-            lastS = coldSamples.isEmpty() ? null : coldSamples.get(coldSamples.size() - 1);
+            have = new ArrayList<>(coldSamples);
         }
-        coldNowView = mono(lastS == null ? "Замеров ещё нет." : ColdStart.line(lastS));
-        now.addView(coldNowView);
-        c.addView(now, ui.matchTop(8));
+        ColdStart.Sample lastS = have.isEmpty() ? null : have.get(have.size() - 1);
+        // 3.14 (владелец: «в тестах просто текст — сделай современное приложение»): панель вместо строки цифр
+        if (!coldRunning && have.isEmpty()) {
+            LinearLayout how = ui.card();
+            how.addView(ui.text("Как делать", 15f, Ui.TEXT, true));
+            TextView hs = ui.text("Дизель Fiat 1.3 MultiJet. Мотор холодный — лучше после ночи.", 12.5f, Ui.TEXT2, false);
+            hs.setPadding(0, ui.dp(2), 0, ui.dp(8));
+            how.addView(hs);
+            how.addView(ui.steps("Нажмите «Начать», пока мотор не заведён.",
+                    "Заведите мотор. Педали, печку и свет не трогайте.",
+                    "Приложение само записывает каждую секунду — до 90 °C, 20 минут или «Стоп». С экрана не уходите."));
+            c.addView(how);
+        }
+        LinearLayout head = ui.card();
+        LinearLayout hr = ui.hbox();
+        hr.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        coldStatusView = ui.text(coldRunning ? "● Идёт запись" : have.isEmpty() ? "Запись не начата" : "Запись закончена", 15f,
+                coldRunning ? Ui.RED : Ui.TEXT, true);
+        hr.addView(coldStatusView, Ui.weight(1));
+        coldTimeView = ui.text(lastS == null ? "0:00" : clock(lastS.ms), 24f, Ui.TEXT, true);
+        hr.addView(coldTimeView);
+        head.addView(hr);
+        coldNowView = ui.text(coldRunning ? "замеров " + have.size() : coldNote, 12.5f, Ui.TEXT2, false);
+        coldNowView.setPadding(0, ui.dp(2), 0, ui.dp(10));
+        head.addView(coldNowView);
+        LinearLayout cr = ui.hbox();
+        cr.addView(ui.text("Охлаждающая", 13f, Ui.TEXT2, false), Ui.weight(1));
+        coldCoolView = ui.text("—", 13f, Ui.TEXT, true);
+        cr.addView(coldCoolView);
+        head.addView(cr);
+        coldCoolMeter = new MeterView(this);
+        LinearLayout.LayoutParams mp = ui.matchTop(6);
+        head.addView(coldCoolMeter, mp);
+        TextView goal = ui.text("цель — 90 °C, рабочая температура", 11.5f, Ui.TEXT2, false);
+        goal.setPadding(0, ui.dp(4), 0, 0);
+        head.addView(goal);
+        c.addView(head, ui.matchTop(8));
+        coldRpm = ui.metric("ОБОРОТЫ", "об/мин", Ui.CYAN, true);
+        coldRail = ui.metric("ДАВЛЕНИЕ В РАМПЕ", "бар", Ui.PURPLE, false);
+        LinearLayout row1 = ui.pair(coldRpm.view, coldRail.view);
+        c.addView(row1, ui.matchTop(10));
+        coldFuel = ui.metric("ТОПЛИВО", "°C", Ui.ORANGE, false);
+        coldVolt = ui.metric("НАПРЯЖЕНИЕ", "В", Ui.GREEN, false);
+        c.addView(ui.pair(coldFuel.view, coldVolt.view));
+        LinearLayout ic = ui.card();
+        ic.addView(ui.text("Поправки форсунок, мг/такт", 15f, Ui.TEXT, true));
+        TextView ih = ui.text("Как блок выравнивает цилиндры. Зелёная зона ±2 — норма на прогретом холостом; на холодном — только "
+                + "сравнение цилиндров между собой.", 12f, Ui.TEXT2, false);
+        ih.setPadding(0, ui.dp(2), 0, ui.dp(10));
+        ic.addView(ih);
+        coldInj = new InjectorView(this);
+        ic.addView(coldInj);
+        c.addView(ic);
+        for (ColdStart.Sample x : have) if (!Double.isNaN(x.rpm)) coldRpm.spark.add(x.rpm);
+        if (lastS != null) coldShow(lastS, have.size());
         String btn = coldRunning ? "■  Стоп" : coldSamples.isEmpty() ? "▶  Начать" : "▶  Начать заново";
         c.addView(ui.button(btn, coldRunning ? Ui.ORANGE : Ui.GREEN, true, () -> {
             if (coldRunning) {
@@ -3839,6 +4071,29 @@ public class MainActivity extends Activity {
         c.addView(src);
     }
 
+    private static String clock(long ms) {
+        long sec = ms / 1000;
+        return String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    private static String num(double v, String fmt) {
+        return Double.isNaN(v) ? "—" : String.format(Locale.ROOT, fmt, v);
+    }
+
+    /** 3.14: показать замер на панели (главный поток). */
+    private void coldShow(ColdStart.Sample x, int n) {
+        if (coldTimeView == null) return;
+        coldTimeView.setText(clock(x.ms));
+        if (coldRunning) coldNowView.setText("замеров " + n + (!Double.isNaN(x.rpm) && x.rpm >= ColdStart.RUNNING_RPM ? " · мотор работает" : " · заведите мотор"));
+        coldCoolView.setText(Double.isNaN(x.cool) ? "—" : String.format(Locale.ROOT, "%.0f °C", x.cool));
+        coldCoolMeter.set(Double.isNaN(x.cool) ? 0 : (x.cool + 10) / (ColdStart.WARM_C + 10), ColdStart.warm(x) ? Ui.GREEN : Ui.CYAN);
+        coldRpm.set(num(x.rpm, "%.0f"), null);
+        coldRail.set(num(x.rail, "%.0f"), Double.isNaN(x.railCmd) ? "" : "задано " + num(x.railCmd, "%.0f") + " · ТНВД " + num(x.mprop, "%.0f") + " %");
+        coldFuel.set(num(x.fuel, "%.0f"), null);
+        coldVolt.set(num(x.volt, "%.1f"), null);
+        coldInj.set(x.inj, ColdStart.warm(x));
+    }
+
     /** Цикл записи холодного запуска (в фоне). */
     private void coldLoop(int s) {
         long t0 = System.currentTimeMillis();
@@ -3864,11 +4119,11 @@ public class MainActivity extends Activity {
                     AppLog.log("Холодный запуск: " + ln);
                     boolean on = !Double.isNaN(x.rpm) && x.rpm >= ColdStart.RUNNING_RPM;
                     ran |= on;
-                    final String st = (on ? "Идёт запись · мотор работает" : "Идёт запись · заведите мотор") + " · замеров " + coldSamples.size();
+                    final int cnt = coldSamples.size();
                     ui(() -> {
                         if (screen != s) return;
-                        if (coldStatusView != null) coldStatusView.setText(st);
-                        if (coldNowView != null) coldNowView.setText(ln);
+                        if (coldRpm != null && coldRpm.spark != null && !Double.isNaN(x.rpm)) coldRpm.spark.add(x.rpm);
+                        coldShow(x, cnt);
                     });
                     if (ColdStart.warm(x)) {
                         why = ran ? "Мотор прогрелся до 90 °C — запись закончена." : "Мотор уже тёплый (90 °C и больше) — для этой проверки нужен холодный.";

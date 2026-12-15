@@ -246,4 +246,97 @@ final class Ui {
         f.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
         return f;
     }
+
+    // ---------------- 3.14: панели тестов (владелец: «просто текст — сделай современное приложение») ----------------
+
+    /** Плитка показателя: подпись, крупное значение с единицей, строка пояснения, по желанию — график. */
+    static final class Metric {
+        LinearLayout view;
+        TextView value, unit, sub;
+        SparkView spark;
+
+        void set(String v, String s) {
+            value.setText(v);
+            if (s != null) sub.setText(s);
+        }
+    }
+
+    Metric metric(String label, String unit, int color, boolean withSpark) {
+        Metric m = new Metric();
+        LinearLayout c = vbox();
+        c.setBackground(rrStroke(SURFACE, STROKE, 18));
+        c.setPadding(dp(14), dp(12), dp(14), dp(12));
+        TextView l = text(label, 12f, TEXT2, true);
+        l.setSingleLine(true);
+        l.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(l);
+        LinearLayout r = hbox();
+        r.setGravity(Gravity.BOTTOM);
+        m.value = text("—", 28f, color, true);
+        m.value.setSingleLine(true);
+        r.addView(m.value);
+        m.unit = text(unit == null ? "" : " " + unit, 13f, TEXT2, false);
+        m.unit.setPadding(0, 0, 0, dp(5));
+        r.addView(m.unit);
+        c.addView(r);
+        m.sub = text("", 12f, TEXT2, false);
+        m.sub.setSingleLine(true);
+        m.sub.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(m.sub);
+        if (withSpark) {
+            m.spark = new SparkView(a);
+            m.spark.setColor(color);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+            sp.topMargin = dp(6);
+            c.addView(m.spark, sp);
+        }
+        m.view = c;
+        return m;
+    }
+
+    /** Шаги теста: ✓ пройден, номер — текущий/впереди. Нажатие на шаг — выбрать его. */
+    LinearLayout stepper(String[] names, int current, boolean[] done, java.util.function.IntConsumer onPick) {
+        LinearLayout row = hbox();
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            boolean cur = i == current;
+            int col = done[i] ? GREEN : cur ? PRIMARY : TEXT2;
+            LinearLayout st = vbox();
+            st.setGravity(Gravity.CENTER_HORIZONTAL);
+            st.setPadding(dp(4), dp(10), dp(4), dp(10));
+            st.setBackground(ripple(cur ? rrStroke(alpha(PRIMARY, 0x1A), alpha(PRIMARY, 0x99), 16) : rrStroke(SURFACE, STROKE, 16)));
+            TextView b = badge(done[i] ? "✓" : String.valueOf(i + 1), col, 32);
+            b.setTextColor(col);
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            st.addView(b);
+            TextView t = text(names[i], 12.5f, cur ? TEXT : TEXT2, cur);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(6), 0, 0);
+            st.addView(t);
+            st.setOnClickListener(v -> onPick.accept(k));
+            LinearLayout.LayoutParams p = weight(1);
+            if (i > 0) p.leftMargin = dp(8);
+            row.addView(st, p);
+        }
+        return row;
+    }
+
+    /** Шаги инструкции «1 · 2 · 3» — коротко, каждый с новой строки. */
+    LinearLayout steps(String... lines) {
+        LinearLayout c = vbox();
+        for (int i = 0; i < lines.length; i++) {
+            LinearLayout r = hbox();
+            r.setGravity(Gravity.TOP);
+            r.setPadding(0, dp(4), 0, dp(4));
+            TextView n = badge(String.valueOf(i + 1), PRIMARY, 22);
+            n.setTextColor(PRIMARY);
+            n.setTypeface(Typeface.DEFAULT_BOLD);
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(dp(22), dp(22));
+            np.rightMargin = dp(10);
+            r.addView(n, np);
+            r.addView(text(lines[i], 13.5f, TEXT, false), weight(1));
+            c.addView(r);
+        }
+        return c;
+    }
 }

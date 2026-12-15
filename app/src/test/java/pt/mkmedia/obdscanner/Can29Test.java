@@ -42,4 +42,14 @@ public class Can29Test {
         assertTrue(EcuScanner.vagCar("WVWZZZ1KZ6W000000", "Fiat"));
         assertFalse(EcuScanner.vagCar("ZFA26300006P08970", "Volkswagen"));
     }
+
+    /** 3.14: VIN из блока двигателя (22 F190), если 09 02 даёт пробелы. */
+    @Test
+    public void vinFromUds() {
+        java.util.List<Integer> r = new java.util.ArrayList<>(java.util.Arrays.asList(0x62, 0xF1, 0x90));
+        for (char ch : "ZFA26300006P08970".toCharArray()) r.add((int) ch);
+        assertEquals("ZFA26300006P08970", MainActivity.vinFromUds(r));
+        assertEquals("", MainActivity.vinFromUds(java.util.Arrays.asList(0x7F, 0x22, 0x31)));
+        assertEquals("", MainActivity.vinFromUds(null));
+    }
 }

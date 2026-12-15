@@ -25,7 +25,7 @@ final class ColdStart {
             "FIAT_INJ1", "FIAT_INJ2", "FIAT_INJ3", "FIAT_INJ4", "FIAT_1955"};
     static final double WARM_C = 90;                 // нижняя граница рабочей температуры (уже в приложении с источником)
     static final long MAX_MS = 20 * 60_000L;
-    static final long PERIOD_MS = 2000;
+    static final long PERIOD_MS = 1000;           // 3.14 (владелец: «каждую секунду»)
     static final double RUNNING_RPM = 400;           // мотор заведён (стартер крутит медленнее)
     static final long WINDOW_MS = 60_000;            // «первая минута» и «последняя минута»
 
