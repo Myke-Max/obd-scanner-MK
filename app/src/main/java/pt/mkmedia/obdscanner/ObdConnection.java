@@ -28,6 +28,12 @@ public class ObdConnection {
     public volatile AdapterProbe.Info info;
 
     public boolean can = true;
+    /**
+     * 3.13.6 (журнал Doblò 15.12: протокол A7 — CAN 29/500, на «ATSH 7DF» и «7E0» машина молчит): машина сама на CAN
+     * с 29-битными адресами. Тогда 11-битные адреса в командах адаптеру заменяются на 29-битные по ISO 15765-4:
+     * общий 7DF → 18 DB 33 F1, двигатель 7E0/7E8 → 18 DA 10 F1 / 18 DA F1 10, коробка 7E1/7E9 → 18 DA 18 F1 / 18 DA F1 18.
+     */
+    public volatile boolean can29 = false;
     public boolean carResponding = false;
     /** Писать ли каждый запрос и ответ в журнал (в живых данных отключаем, чтобы не засорять). */
 
@@ -83,7 +89,10 @@ public class ObdConnection {
         List<Integer> d = ObdParser.findData(raw, 1, 0x00);
         carResponding = d != null;
         if (carResponding) {
-            can = ObdParser.isCanProtocol(send("ATDPN", 1500));
+            String dpn = send("ATDPN", 1500);
+            can = ObdParser.isCanProtocol(dpn);
+            can29 = is29(dpn);
+            if (can29) AppLog.log("Машина на CAN с 29-битными адресами: 7DF/7E0 будут заменяться на 18DB33F1/18DA10F1");
         }
         AppLog.log("Машина отвечает: " + carResponding + ", CAN: " + can);
     }
@@ -122,7 +131,29 @@ public class ObdConnection {
         throw last;
     }
 
+    /** Ответ на ATDPN — CAN с 29-битными адресами (протокол 7 или 9)? */
+    static boolean is29(String dpn) {
+        String d = dpn == null ? "" : dpn.replace(">", "").replaceAll("\\s", "").replace("A", "");
+        return d.equals("7") || d.equals("9");
+    }
+
+    /** 3.13.6: 11-битный адрес в команде адаптеру → 29-битный (ISO 15765-4). Остальное — как есть. */
+    static String to29(String cmd) {
+        String c = cmd.replaceAll("\\s", "").toUpperCase(java.util.Locale.ROOT);
+        switch (c) {
+            case "ATSH7DF": return "ATSH DB33F1";
+            case "ATSH7E0": return "ATSH DA10F1";
+            case "ATSH7E1": return "ATSH DA18F1";
+            case "ATCRA7E8": return "ATCRA 18DAF110";
+            case "ATCRA7E9": return "ATCRA 18DAF118";
+            case "ATFCSH7E0": return "ATFCSH 18DA10F1";
+            case "ATFCSH7E1": return "ATFCSH 18DA18F1";
+            default: return cmd;
+        }
+    }
+
     public synchronized String send(String cmd, int timeoutMs) throws IOException {
+        if (can29) cmd = to29(cmd);
         while (in.available() > 0) in.read();
         AppLog.log("→ " + cmd);   // 3.11 (владелец: «всё, что приложение получило, — в журнал»): каждый запрос и ответ, всегда
         out.write((cmd + "\r").getBytes("US-ASCII"));
