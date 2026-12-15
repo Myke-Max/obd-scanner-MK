@@ -1211,7 +1211,7 @@ public class MainActivity extends Activity {
         if (!dtcExtra.isEmpty()) {
             c.addView(ui.label("Подробности"));
             LinearLayout ex = ui.card();
-            ex.addView(mono(dtcExtra));
+            ex.addView(ui.text(dtcExtra, 13.5f, Ui.TEXT, false));   // 3.14: обычный текст, не моноширинный
             c.addView(ex);
         }
     }
@@ -2236,34 +2236,76 @@ public class MainActivity extends Activity {
 
     /** График всей записи (все точки, без ограничения по числу). */
     private static final class ChartView extends View {
-        private final double[] d;
+        private final double[][] d;
+        private final int[] colors;
         private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint zero = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
 
         ChartView(Context c, double[] d) {
+            this(c, new double[][]{d}, new int[]{Ui.CYAN});
+        }
+
+        /** 3.14: несколько линий на общей шкале (например, 4 форсунки). */
+        ChartView(Context c, double[][] d, int[] colors) {
             super(c);
             this.d = d;
+            this.colors = colors;
             p.setStyle(android.graphics.Paint.Style.STROKE);
             p.setStrokeWidth(c.getResources().getDisplayMetrics().density * 1.5f);
-            p.setColor(Ui.CYAN);
+            zero.setColor(Ui.STROKE);
+            zero.setStrokeWidth(c.getResources().getDisplayMetrics().density);
         }
 
         @Override
         protected void onDraw(android.graphics.Canvas c) {
             double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
-            for (double v : d) if (!Double.isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-            if (lo > hi || d.length < 2) return;
+            int len = 0;
+            for (double[] s : d) {
+                len = Math.max(len, s.length);
+                for (double v : s) if (!Double.isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+            }
+            if (lo > hi || len < 2) return;
             if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
             float w = getWidth(), h = getHeight();
-            android.graphics.Path path = new android.graphics.Path();
-            boolean pen = false;
-            for (int i = 0; i < d.length; i++) {
-                if (Double.isNaN(d[i])) { pen = false; continue; }
-                float x = w * i / (d.length - 1), y = (float) (h - 2 - (h - 4) * (d[i] - lo) / (hi - lo));
-                if (pen) path.lineTo(x, y); else path.moveTo(x, y);
-                pen = true;
+            if (lo < 0 && hi > 0) {
+                float y0 = (float) (h - 2 - (h - 4) * (0 - lo) / (hi - lo));
+                c.drawLine(0, y0, w, y0, zero);
             }
-            c.drawPath(path, p);
+            for (int k = 0; k < d.length; k++) {
+                p.setColor(colors[k % colors.length]);
+                android.graphics.Path path = new android.graphics.Path();
+                boolean pen = false;
+                for (int i = 0; i < d[k].length; i++) {
+                    if (Double.isNaN(d[k][i])) { pen = false; continue; }
+                    float x = w * i / (len - 1), y = (float) (h - 2 - (h - 4) * (d[k][i] - lo) / (hi - lo));
+                    if (pen) path.lineTo(x, y); else path.moveTo(x, y);
+                    pen = true;
+                }
+                c.drawPath(path, p);
+            }
         }
+    }
+
+    /** 3.14: карточка с графиком всей записи: заголовок, диапазон, сам график, подпись цветов. */
+    private View chartCard(String title, double[][] series, int[] colors, String legend, String fmt) {
+        LinearLayout card = ui.card();
+        double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
+        for (double[] sr : series) for (double v : sr) if (!Double.isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        LinearLayout hr = ui.hbox();
+        hr.addView(ui.text(title, 14f, Ui.TEXT, true), Ui.weight(1));
+        if (lo <= hi) hr.addView(ui.text(String.format(Locale.ROOT, fmt + " … " + fmt, lo, hi), 12.5f, Ui.TEXT2, false));
+        card.addView(hr);
+        ChartView ch = new ChartView(this, series, colors);
+        card.addView(ch, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(110)));
+        if (legend != null) {
+            TextView lg = ui.text(legend, 11.5f, Ui.TEXT2, false);
+            lg.setPadding(0, ui.dp(4), 0, 0);
+            card.addView(lg);
+        }
+        LinearLayout.LayoutParams lp = ui.matchTop(0);
+        lp.bottomMargin = ui.dp(10);
+        card.setLayoutParams(lp);
+        return card;
     }
 
     /** Отправить файл другому приложению (Telegram, почта, диск). */
@@ -4058,11 +4100,21 @@ public class MainActivity extends Activity {
             LinearLayout sum = ui.card();
             dieselFindings(sum, ColdStart.summary(copy));
             c.addView(sum);
-            c.addView(ui.label("Замеры (примерно раз в 10 с)"));
-            LinearLayout tb = ui.card();
-            tb.addView(mono("   с | обороты | охлажд. | топливо | рампа команда/факт | ТНВД | поправки форсунок 1–4, мг/такт | напряжение\n"
-                    + ColdStart.table(copy)));
-            c.addView(tb);
+            c.addView(ui.label("Графики всей записи"));
+            int n = copy.size();
+            double[] rpm = new double[n], cool = new double[n];
+            double[][] inj = new double[4][n];
+            for (int i = 0; i < n; i++) {
+                ColdStart.Sample x = copy.get(i);
+                rpm[i] = x.rpm;
+                cool[i] = x.cool;
+                for (int k = 0; k < 4; k++) inj[k][i] = x.inj[k];
+            }
+            String span = "от 0:00 до " + clock(copy.get(n - 1).ms);
+            c.addView(chartCard("Обороты, об/мин", new double[][]{rpm}, new int[]{Ui.CYAN}, span, "%.0f"));
+            c.addView(chartCard("Охлаждающая, °C", new double[][]{cool}, new int[]{Ui.ORANGE}, span, "%.0f"));
+            c.addView(chartCard("Поправки форсунок, мг/такт", inj, new int[]{Ui.CYAN, Ui.PINK, Ui.YELLOW, Ui.GREEN},
+                    "голубой — цил. 1 · розовый — цил. 2 · жёлтый — цил. 3 · зелёный — цил. 4 · линия — ноль", "%+.1f"));
         }
         TextView src = ui.text("Показатели — заводские Fiat Marelli (OBDb FIAT-Panda, CC BY-SA 4.0; тот же 1.3 MultiJet). 90 °C — нижняя граница "
                 + "рабочей температуры охлаждающей (уже используется в приложении). Поправки форсунок оцениваются только на прогретом: норма "
