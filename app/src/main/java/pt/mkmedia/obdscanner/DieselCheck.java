@@ -281,13 +281,21 @@ final class DieselCheck {
         /** null — ещё не пробовали, false — блок Fiat не ответил (не Fiat), дальше не спрашиваем. */
         Boolean fiat;
 
+        /**
+         * 3.13.9 (журнал Doblò 15.12): около нуля значение «перескакивает» на 100 % (команда 100 при факте 0.1 и наоборот) —
+         * это маленькое отрицательное число в беззнаковой записи; 99.9–100 % считаю как 0.
+         */
+        static double vgt(double v) {
+            return v >= 99.9 ? v - 100 : v;
+        }
+
         private void fiatTurbo(Sample x) throws IOException {
             boolean any = false;
             for (ModelData.Value v : ModelData.read(obd, fiatModel(), 0, s -> FIAT_TURBO.contains(s.id), "Замеры дизеля: турбина")) {
                 any = true;
                 switch (v.sig.id) {
-                    case "FIAT_189F": x.vgtCmd = v.num; break;
-                    case "FIAT_18A0": x.vgtAct = v.num; break;
+                    case "FIAT_189F": x.vgtCmd = vgt(v.num); break;
+                    case "FIAT_18A0": x.vgtAct = vgt(v.num); break;
                     case "FIAT_195A": x.fiatBoost = v.num; break;
                     default: break;
                 }
@@ -375,7 +383,7 @@ final class DieselCheck {
         if (!Double.isNaN(vc) || !Double.isNaN(va) || !Double.isNaN(fb)) {
             String t = String.format(Locale.ROOT, "Турбина %s (данные блока Fiat, OBDb FIAT-Panda): геометрия — команда %s, фактически %s",
                     where, pct(vc), pct(va));
-            if (!Double.isNaN(fb)) t += String.format(Locale.ROOT, "; давление наддува %.0f кПа", fb);
+            if (!Double.isNaN(fb)) t += String.format(Locale.ROOT, "; давление наддува %.0f кПа (абсолютное)", fb);
             double worst = 0, atRpm = 0;
             for (Sample x : l) {
                 if (Double.isNaN(x.vgtCmd) || Double.isNaN(x.vgtAct)) continue;

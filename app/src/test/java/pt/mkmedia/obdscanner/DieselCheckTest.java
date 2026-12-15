@@ -169,5 +169,7 @@ public class DieselCheckTest {
         assertTrue(all, all.contains("геометрия — команда 70 %, фактически 60 %") && all.contains("давление наддува 90 кПа"));
         assertTrue(all, all.contains("Наибольшее расхождение команды и факта — 20 % (при 2400 об/мин)") && all.contains("P0299"));
         assertTrue(DieselCheck.FIAT_TURBO.contains("FIAT_18A0"));
+        assertEquals(-0.1, DieselCheck.Session.vgt(99.9), 1e-9);
+        assertEquals(1.9, DieselCheck.Session.vgt(1.9), 1e-9);
     }
 }
