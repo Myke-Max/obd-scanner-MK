@@ -104,6 +104,8 @@ public class MainActivity extends Activity {
     private List<String> dtcStored = null, dtcPending = null, dtcPermanent = null;
     /** 3.13.6: машина не ответила ни на один запрос ошибок (03/07/0A) — это не «ошибок нет». */
     private boolean dtcNoAnswer = false;
+    /** 3.13.8 (владелец: «не понимаю, когда тест начался, закончился, когда нажимать следующий»): строка состояния замеров дизеля. */
+    private String dieselStatus = "";
     private boolean milOn = false;
     private ObdParser.Readiness readiness = null;
     private String dtcExtra = "";
@@ -3651,7 +3653,8 @@ public class MainActivity extends Activity {
                 + "Приложение само ждёт нужных оборотов и делает замеры — следите за строкой состояния.", 12.5f, Ui.TEXT2, false);
         how.setPadding(ui.dp(4), 0, 0, ui.dp(8));
         c.addView(how);
-        TextView status = ui.text("", 13.5f, Ui.PRIMARY, true);
+        TextView status = ui.text(dieselStatus.isEmpty() ? "Начните с «Холостой»: мотор прогрет, машина стоит, ничего не нажимайте." : dieselStatus,
+                13.5f, Ui.PRIMARY, true);
         c.addView(status);
         LinearLayout res = ui.card();
         List<DieselCheck.Finding> shown = new ArrayList<>();
@@ -3661,11 +3664,19 @@ public class MainActivity extends Activity {
         if (shown.isEmpty()) res.addView(ui.text("Замеров ещё не было.", 13f, Ui.TEXT2, false));
         else dieselFindings(res, shown);
         final boolean[] busy = {false};
-        String[][] phases = {{DieselCheck.IDLE, "▶  Холостой (20 с)", "20"}, {DieselCheck.HIGH, "▶  2500 об/мин (15 с)", "15"}, {DieselCheck.DRIVE, "▶  В движении (60 с)", "60"}};
-        for (String[] ph : phases) {
-            c.addView(ui.button(ph[1], Ui.GREEN, false, () -> {
-                if (busy[0]) return;
+        String[][] phases = {{DieselCheck.IDLE, "Холостой (20 с)", "20", "Холостой"}, {DieselCheck.HIGH, "2500 об/мин (15 с)", "15", "2500 об/мин"},
+                {DieselCheck.DRIVE, "В движении (60 с)", "60", "В движении"}};
+        for (int pi = 0; pi < phases.length; pi++) {
+            final String[] ph = phases[pi];
+            final String next = pi + 1 < phases.length ? phases[pi + 1][3] : "";
+            boolean done = dieselPhases.containsKey(ph[0]);
+            c.addView(ui.button((done ? "✓  " + ph[3] + " — готово, повторить" : "▶  " + ph[1]), done ? Ui.TEXT2 : Ui.GREEN, false, () -> {
+                if (busy[0]) {
+                    toast("Сейчас идёт другой этап — дождитесь его конца.");
+                    return;
+                }
                 busy[0] = true;
+                status.setText("Этап «" + ph[3] + "» начат…");
                 final String phase = ph[0];
                 final int secs = Integer.parseInt(ph[2]);
                 liveRunning = false;
@@ -3676,8 +3687,16 @@ public class MainActivity extends Activity {
                         List<DieselCheck.Sample> got = new ArrayList<>();
                         long waitEnd = System.currentTimeMillis() + 90000;   // ждать нужных оборотов — до 1,5 минуты
                         long end = 0;
+                        int noRpm = 0;
+                        boolean silent = false;
                         while (screen == s && System.currentTimeMillis() < waitEnd) {
                             DieselCheck.Sample quick = ses.sample(false);
+                            noRpm = Double.isNaN(quick.rpm) ? noRpm + 1 : 0;
+                            if (noRpm >= 15) {
+                                silent = true;
+                                AppLog.log("Дизель, этап " + phase + ": машина не отдаёт обороты — этап остановлен");
+                                break;
+                            }
                             boolean fit = DieselCheck.fits(phase, quick);
                             if (fit && end == 0) end = System.currentTimeMillis() + secs * 1000L;
                             if (end > 0 && System.currentTimeMillis() > end) break;
@@ -3695,14 +3714,20 @@ public class MainActivity extends Activity {
                                 Thread.sleep(300);
                             }
                         }
+                        final String msg = silent ? "Этап «" + ph[3] + "» не сделан: машина не отдаёт обороты. Пришлите журнал."
+                                : got.isEmpty() ? "Этап «" + ph[3] + "» не сделан: нужных оборотов не было 1,5 минуты. Нажмите ещё раз."
+                                : "✓ Этап «" + ph[3] + "» готов: замеров " + got.size() + ". Результат — ниже."
+                                        + (next.isEmpty() ? " Все этапы пройдены." : " Следующий — «" + next + "».");
                         List<DieselCheck.Finding> fs = DieselCheck.analyzePhase(phase, got);
                         double dp = 0;
                         int n = 0;
                         for (DieselCheck.Sample x : got) if (!Double.isNaN(x.dpfDp)) { dp += x.dpfDp; n++; }
                         final double dpAvg = n == 0 ? Double.NaN : dp / n;
                         AppLog.log("Дизель, этап " + phase + ": замеров " + got.size() + ", выводов " + fs.size());
+                        final boolean any = !got.isEmpty();
                         ui(() -> {
-                            dieselPhases.put(phase, fs);
+                            dieselStatus = msg;
+                            if (any) dieselPhases.put(phase, fs);
                             if (!Double.isNaN(dpAvg)) dieselDp.put(phase, dpAvg);
                             if (screen == s) refresh();
                         });

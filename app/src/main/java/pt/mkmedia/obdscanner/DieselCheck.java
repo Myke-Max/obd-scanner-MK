@@ -200,7 +200,20 @@ final class DieselCheck {
             this.obd = obd;
             for (ModelData.Command c : model().cmds) sigs.put(Integer.parseInt(c.d, 16), c.sigs);
             ModelData.physicalMode(obd);
-            ModelData.address(obd, "7E0", "7E8");
+            stdAddress();
+        }
+
+        /**
+         * 3.13.7 (журнал Doblò 15.12): на CAN 29 бит блок двигателя на прямой адрес (18DA10F1) отвечает на режим 01
+         * «служба не поддерживается» (7F 01 11), а на общий (18DB33F1) — данными. Поэтому там — общий адрес, ответы от любого блока.
+         */
+        private void stdAddress() throws IOException {
+            if (obd.can29) {
+                obd.send("ATSH 7DF", 1000);
+                obd.send("ATAR", 1000);
+            } else {
+                ModelData.address(obd, "7E0", "7E8");
+            }
         }
 
         void close() {
@@ -281,7 +294,7 @@ final class DieselCheck {
             }
             if (fiat == null) fiat = any;
             ModelData.physicalMode(obd);
-            ModelData.address(obd, "7E0", "7E8");
+            stdAddress();
         }
     }
 
