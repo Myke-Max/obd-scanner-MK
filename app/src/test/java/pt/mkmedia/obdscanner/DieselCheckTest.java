@@ -151,4 +151,23 @@ public class DieselCheckTest {
         assertTrue(DieselCheck.dpfCompare(1.2, 6.0).text.contains("холостой 12 мбар, 2500 об/мин 60 мбар"));
         assertNull(DieselCheck.dpfCompare(Double.NaN, 1));
     }
+
+    /** 3.13.5: турбина по данным блока Fiat — команда/факт геометрии, без своих норм. */
+    @Test
+    public void fiatTurboNumbers() {
+        List<DieselCheck.Sample> d = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            DieselCheck.Sample x = s(2000 + i * 100, Double.NaN, Double.NaN);
+            x.speed = 40; x.vgtCmd = 70; x.vgtAct = 70 - i * 5; x.fiatBoost = 90;
+            d.add(x);
+        }
+        String all = "";
+        for (DieselCheck.Finding x : DieselCheck.analyzePhase(DieselCheck.DRIVE, d)) {
+            all += x.text + "\n";
+            assertEquals(x.text, DieselCheck.INFO, x.state);
+        }
+        assertTrue(all, all.contains("геометрия — команда 70 %, фактически 60 %") && all.contains("давление наддува 90 кПа"));
+        assertTrue(all, all.contains("Наибольшее расхождение команды и факта — 20 % (при 2400 об/мин)") && all.contains("P0299"));
+        assertTrue(DieselCheck.FIAT_TURBO.contains("FIAT_18A0"));
+    }
 }

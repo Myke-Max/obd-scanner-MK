@@ -184,7 +184,11 @@ final class DieselCheck {
         double rpm = Double.NaN, map = Double.NaN, iat = Double.NaN, maf = Double.NaN;
         double boostCmd = Double.NaN, boostAct = Double.NaN, egrCmd = Double.NaN, egrAct = Double.NaN, egrErr = Double.NaN;
         double railCmd = Double.NaN, railAct = Double.NaN, dpfDp = Double.NaN, speed = Double.NaN;
+        /** 3.13.5: турбина по данным блока Fiat (OBDb FIAT-Panda) — если стандартный PID 70 машина не отдаёт. */
+        double vgtCmd = Double.NaN, vgtAct = Double.NaN, fiatBoost = Double.NaN;
     }
+
+    static final java.util.Set<String> FIAT_TURBO = new java.util.HashSet<>(java.util.Arrays.asList("FIAT_189F", "FIAT_18A0", "FIAT_195A"));
 
     /** Что отвечает: PID → да/нет (чтобы не спрашивать в каждом замере то, чего нет). */
     static final class Session {
@@ -257,7 +261,27 @@ final class DieselCheck {
             x.railCmd = f.getOrDefault("FRP_A_CMD", Double.NaN);
             x.railAct = f.getOrDefault("FRP_A", Double.NaN);
             x.dpfDp = j1979(0x7A).getOrDefault("DPF1_DP", Double.NaN);
+            if (Double.isNaN(x.boostAct) && !Boolean.FALSE.equals(fiat)) fiatTurbo(x);
             return x;
+        }
+
+        /** null — ещё не пробовали, false — блок Fiat не ответил (не Fiat), дальше не спрашиваем. */
+        Boolean fiat;
+
+        private void fiatTurbo(Sample x) throws IOException {
+            boolean any = false;
+            for (ModelData.Value v : ModelData.read(obd, fiatModel(), 0, s -> FIAT_TURBO.contains(s.id), "Замеры дизеля: турбина")) {
+                any = true;
+                switch (v.sig.id) {
+                    case "FIAT_189F": x.vgtCmd = v.num; break;
+                    case "FIAT_18A0": x.vgtAct = v.num; break;
+                    case "FIAT_195A": x.fiatBoost = v.num; break;
+                    default: break;
+                }
+            }
+            if (fiat == null) fiat = any;
+            ModelData.physicalMode(obd);
+            ModelData.address(obd, "7E0", "7E8");
         }
     }
 
@@ -333,6 +357,22 @@ final class DieselCheck {
             }
         } else if (!Double.isNaN(bc) && !Double.isNaN(ba)) {
             f.add(new Finding(INFO, String.format(Locale.ROOT, "Наддув %s: команда %.0f кПа, фактически %.0f кПа (абсолютное давление).", where, bc, ba)));
+        }
+        double vc = avg(l, x -> x.vgtCmd), va = avg(l, x -> x.vgtAct), fb = avg(l, x -> x.fiatBoost);
+        if (!Double.isNaN(vc) || !Double.isNaN(va) || !Double.isNaN(fb)) {
+            String t = String.format(Locale.ROOT, "Турбина %s (данные блока Fiat, OBDb FIAT-Panda): геометрия — команда %s, фактически %s",
+                    where, pct(vc), pct(va));
+            if (!Double.isNaN(fb)) t += String.format(Locale.ROOT, "; давление наддува %.0f кПа", fb);
+            double worst = 0, atRpm = 0;
+            for (Sample x : l) {
+                if (Double.isNaN(x.vgtCmd) || Double.isNaN(x.vgtAct)) continue;
+                double gap = Math.abs(x.vgtCmd - x.vgtAct);
+                if (gap > worst) { worst = gap; atRpm = x.rpm; }
+            }
+            if (worst > 0) t += String.format(Locale.ROOT, ". Наибольшее расхождение команды и факта — %.0f %% (при %.0f об/мин)", worst, atRpm);
+            t += ". Если факт заметно и подолгу не догоняет команду — геометрия турбины подклинивает (нагар) или неисправен её привод; "
+                    + "недодув блок отмечает ошибкой P0299, перенаддув — P0234. Допуск Fiat в открытых источниках не найден — здесь только цифры.";
+            f.add(new Finding(INFO, t));
         }
         double maf = avg(l, x -> x.maf), map = avg(l, x -> x.map), iat = avg(l, x -> x.iat);
         if (!Double.isNaN(maf)) {
