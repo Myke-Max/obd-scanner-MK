@@ -4213,6 +4213,7 @@ public class MainActivity extends Activity {
             why = "Связь с адаптером потеряна — запись остановлена.";
         } catch (InterruptedException ignored) {
         } finally {
+            ModelData.release(obd, "Холодный запуск");   // 3.14.4: адрес блока держался всю запись — вернуть адаптер в обычный режим
             coldRunning = false;
             List<ColdStart.Sample> copy;
             synchronized (coldSamples) {

@@ -48,7 +48,7 @@ final class ColdStart {
     static Sample read(ObdConnection obd, long ms) throws IOException {
         Sample x = new Sample();
         x.ms = ms;
-        for (ModelData.Value v : ModelData.read(obd, DieselCheck.fiatModel(), 0, s -> WANT.contains(s.id), "Холодный запуск")) {
+        for (ModelData.Value v : ModelData.read(obd, DieselCheck.fiatModel(), 0, s -> WANT.contains(s.id), "Холодный запуск", true)) {
             put(x, v.sig.id, v.num);
         }
         return x;

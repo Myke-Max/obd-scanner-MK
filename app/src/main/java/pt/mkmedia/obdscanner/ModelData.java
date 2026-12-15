@@ -393,6 +393,25 @@ final class ModelData {
 
     /** Прочитать нужные показатели модели: каждый запрос — один раз; блоки, которые не отвечают, — пропускаются быстро. */
     static List<Value> read(ObdConnection obd, Model m, int year, Want want, String stage) throws IOException {
+        return read(obd, m, year, want, stage, false);
+    }
+
+    /**
+     * 3.14.4 (журнал Doblò 15.12: замер холодного запуска шёл 1,3–2 с вместо 1 с — каждый раз ~15 команд настройки адаптера
+     * до и после 11 запросов): keep = адрес блока оставить настроенным между вызовами (для частых замеров одного экрана);
+     * вернуть адаптер в обычный режим — release().
+     */
+    private static final Map<ObdConnection, String> held = new java.util.WeakHashMap<>();
+
+    static void release(ObdConnection obd, String who) {
+        boolean was;
+        synchronized (held) {
+            was = held.remove(obd) != null;
+        }
+        if (was) normalMode(obd, who);
+    }
+
+    static List<Value> read(ObdConnection obd, Model m, int year, Want want, String stage, boolean keep) throws IOException {
         Map<String, Command> need = new LinkedHashMap<>();
         Map<String, List<Sig>> sigsBy = new LinkedHashMap<>();
         for (Command c : m.cmds) {
@@ -407,9 +426,15 @@ final class ModelData {
         if (need.isEmpty()) return out;
         Map<String, Integer> silent = new HashMap<>();   // блок не ответил 2 раза подряд — дальше его не спрашиваем
         Map<String, Integer> skipped = new LinkedHashMap<>();   // 3.12: сколько запросов пропущено у молчащего блока — в журнал
+        String heldKey;
+        synchronized (held) {
+            heldKey = keep ? held.get(obd) : null;
+            held.remove(obd);
+        }
+        boolean ok = false;
+        String cur = heldKey == null ? "" : heldKey;
         try {
-            physicalMode(obd);
-            String cur = "";
+            if (heldKey == null) physicalMode(obd);
             int i = 0;
             for (Map.Entry<String, Command> e : need.entrySet()) {
                 Command c = e.getValue();
@@ -441,8 +466,15 @@ final class ModelData {
                     if (v != null) out.add(v);
                 }
             }
+            ok = true;
         } finally {
-            normalMode(obd, "Показатели модели");
+            if (keep && ok && !cur.isEmpty()) {
+                synchronized (held) {
+                    held.put(obd, cur);
+                }
+            } else {
+                normalMode(obd, "Показатели модели");
+            }
         }
         for (Map.Entry<String, Integer> e : skipped.entrySet()) {
             AppLog.log("Показатели модели: блок " + e.getKey() + " не ответил 2 раза подряд — его остальные запросы (" + e.getValue() + ") пропущены");

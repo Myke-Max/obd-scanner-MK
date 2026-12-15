@@ -15,7 +15,7 @@ import java.util.List;
 public final class LiveRelay {
     private LiveRelay() {}
 
-    private static final int MAX_QUEUE = 3000;
+    private static final int MAX_QUEUE = 30000;   // 3.14.4: было 3000 — за 4,5 мин без сети в поездке строки терялись (журнал 15.12)
     private static final List<String> queue = new ArrayList<>();
     private static Thread thread;
     private static volatile String lastError = "";
