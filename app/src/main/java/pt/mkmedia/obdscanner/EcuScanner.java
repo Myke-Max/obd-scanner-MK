@@ -155,6 +155,15 @@ public final class EcuScanner {
         return false;
     }
 
+    /**
+     * 3.13.6 (владелец, Doblò: «думает, что это VAG»): VAG ли машина. VIN есть — по VIN; VIN нет — по марке в гараже;
+     * нет ни того, ни другого — не VAG (раньше без VIN любая машина считалась VAG).
+     */
+    public static boolean vagCar(String vin, String make) {
+        if (vin != null && vin.length() >= 3) return maybeVag(vin);
+        return Odometer.isVag(make);
+    }
+
     /** Ошибки из всех блоков VAG (для кнопки «Ошибки»). */
     public static String readVagFaults(ObdConnection obd) {
         return readVagInstrumentCluster(obd);

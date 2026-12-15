@@ -102,6 +102,8 @@ public class MainActivity extends Activity {
 
     // последнее чтение ошибок
     private List<String> dtcStored = null, dtcPending = null, dtcPermanent = null;
+    /** 3.13.6: машина не ответила ни на один запрос ошибок (03/07/0A) — это не «ошибок нет». */
+    private boolean dtcNoAnswer = false;
     private boolean milOn = false;
     private ObdParser.Readiness readiness = null;
     private String dtcExtra = "";
@@ -414,6 +416,7 @@ public class MainActivity extends Activity {
     private String dtcSummaryShort() {
         if (dtcStored == null) return "Прочитать и расшифровать коды, стереть";
         int n = dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+        if (n == 0 && dtcNoAnswer) return "Машина не ответила — обновить";
         return n == 0 ? "Ошибок нет ✓" : "Найдено: " + n;
     }
 
@@ -1046,10 +1049,13 @@ public class MainActivity extends Activity {
         int total = dtcStored.size() + dtcPending.size() + dtcPermanent.size();
         LinearLayout sum = ui.card();
         LinearLayout r = ui.hbox();
-        r.addView(ui.badge(total == 0 ? "✓" : "!", total == 0 ? Ui.GREEN : Ui.RED, 56));
+        boolean silent = total == 0 && dtcNoAnswer;
+        r.addView(ui.badge(silent ? "?" : total == 0 ? "✓" : "!", silent ? Ui.ORANGE : total == 0 ? Ui.GREEN : Ui.RED, 56));
         LinearLayout tx = ui.vbox();
         tx.setPadding(ui.dp(14), 0, 0, 0);
-        tx.addView(ui.text(total == 0 ? "Ошибок нет" : "Найдено ошибок: " + total, 20f, Ui.TEXT, true));
+        tx.addView(ui.text(silent ? "Машина не ответила" : total == 0 ? "Ошибок нет" : "Найдено ошибок: " + total, 20f, Ui.TEXT, true));
+        if (silent) tx.addView(ui.text("Блок не ответил на запрос ошибок — это не значит, что ошибок нет. Переподключите адаптер "
+                + "(зажигание включено) и нажмите «Обновить».", 12.5f, Ui.ORANGE, false));
         tx.addView(ui.text("Лампа Check Engine " + (milOn ? "горит" : "не горит") + " · " + HistoryStore.date(dtcTime), 12.5f,
                 milOn ? Ui.ORANGE : Ui.TEXT2, false));
         r.addView(tx, Ui.weight(1));
@@ -1171,16 +1177,19 @@ public class MainActivity extends Activity {
             AppLog.log("Готовность систем: не готово " + rd.notReady + " из " + rd.supported);
         }
         List<List<String>> found = new ArrayList<>();
+        int answered = 0;
         String[][] sections = {{"03", "СОХРАНЁННЫЕ ОШИБКИ"}, {"07", "ОЖИДАЮЩИЕ"}, {"0A", "ПОСТОЯННЫЕ"}};
         for (String[] sec : sections) {
             int mode = Integer.parseInt(sec[0], 16);
             String raw = obd.send(sec[0], 6000);
             Set<String> codes = new LinkedHashSet<>();
-            for (List<Integer> data : ObdParser.findAllData(raw, mode, -1)) codes.addAll(ObdParser.parseDtcs(data, obd.can));
+            List<List<Integer>> got = ObdParser.findAllData(raw, mode, -1);
+            if (!got.isEmpty()) answered++;
+            for (List<Integer> data : got) codes.addAll(ObdParser.parseDtcs(data, obd.can));
             found.add(new ArrayList<>(codes));
             AppLog.log("Ошибки режим " + sec[0] + ": " + codes);
             sb.append(sec[1]).append(":\n");
-            if (codes.isEmpty()) sb.append("  — нет —\n");
+            if (codes.isEmpty()) sb.append(got.isEmpty() ? "  — машина не ответила —\n" : "  — нет —\n");
             for (String code : codes) sb.append("  ").append(code).append(" — ").append(DtcDatabase.describe(code, carMake())).append("\n");
             sb.append("\n");
         }
@@ -1188,7 +1197,9 @@ public class MainActivity extends Activity {
         for (List<String> l : found) allCodes.addAll(l);
         DtcInfo.load(allCodes);   // 3.8: подробности кодов — заранее, не в главном потоке
         StringBuilder extra = new StringBuilder();
-        if (EcuScanner.maybeVag(vin)) {
+        final boolean noAnswer = answered == 0;
+        if (noAnswer) AppLog.log("Ошибки: машина не ответила ни на 03, ни на 07, ни на 0A — «ошибок нет» не показываю");
+        if (EcuScanner.vagCar(vin, carMake())) {
             String vag = EcuScanner.readVagFaults(obd);
             sb.append("Ошибки остальных блоков VAG:\n\n").append(vag);
             extra.append("Ошибки остальных блоков VAG:\n\n").append(vag).append("\n");
@@ -1198,7 +1209,8 @@ public class MainActivity extends Activity {
         String diff = prev != null ? HistoryStore.diffText(prev, cur) : "Это первая проверка этой машины в приложении.\n";
         sb.append(diff);
         extra.append(diff);
-        HistoryStore.append(getFilesDir(), cur);
+        if (!noAnswer) HistoryStore.append(getFilesDir(), cur);
+        dtcNoAnswer = noAnswer;
         lastDtcText = sb.toString();
         final boolean milF = mil;
         milOn = milF;
@@ -3089,7 +3101,7 @@ public class MainActivity extends Activity {
                     set.accept("mod", new String[]{"—", "skip", "у K-line — пропущено"});
                 } else {
                     set.accept("mod", new String[]{"◐", "run", "ищу блоки…"});
-                    boolean vag = EcuScanner.maybeVag(lastVin) || Odometer.isVag(carMake());
+                    boolean vag = EcuScanner.vagCar(lastVin, carMake());
                     modules = AllModules.scan(obd, vag, carMake(), carModel());
                     int f = 0;
                     for (AllModules.Module m : modules) f += m.faults.size();
@@ -3205,7 +3217,7 @@ public class MainActivity extends Activity {
                         if (VehicleCatalog.validVin(vin)) lastVin = vin;
                     }
                     Garage.Car car = Garage.current(this);
-                    boolean vag = EcuScanner.maybeVag(lastVin) || (car != null && car.make.matches("Volkswagen|Audi|Skoda|Seat|Cupra"));
+                    boolean vag = EcuScanner.vagCar(lastVin, car != null ? car.make : carMake());
                     Progress.listener = t -> onScreen(s, () -> pt.setText(t));
                     List<AllModules.Module> res;
                     try {

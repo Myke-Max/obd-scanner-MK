@@ -31,4 +31,15 @@ public class Can29Test {
         assertEquals("010C", ObdConnection.to29("010C"));
         assertEquals("ATCRA", ObdConnection.to29("ATCRA"));
     }
+
+    /** 3.13.6: без VIN машина не считается VAG, если марка в гараже не VAG. */
+    @Test
+    public void vagOnlyWhenKnown() {
+        assertFalse(EcuScanner.vagCar("", "Fiat"));
+        assertFalse(EcuScanner.vagCar(null, null));
+        assertFalse(EcuScanner.vagCar("", ""));
+        assertTrue(EcuScanner.vagCar("", "Volkswagen"));
+        assertTrue(EcuScanner.vagCar("WVWZZZ1KZ6W000000", "Fiat"));
+        assertFalse(EcuScanner.vagCar("ZFA26300006P08970", "Volkswagen"));
+    }
 }
