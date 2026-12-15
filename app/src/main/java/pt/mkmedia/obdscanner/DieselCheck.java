@@ -186,9 +186,12 @@ final class DieselCheck {
         double railCmd = Double.NaN, railAct = Double.NaN, dpfDp = Double.NaN, speed = Double.NaN;
         /** 3.13.5: турбина по данным блока Fiat (OBDb FIAT-Panda) — если стандартный PID 70 машина не отдаёт. */
         double vgtCmd = Double.NaN, vgtAct = Double.NaN, fiatBoost = Double.NaN;
+        /** 3.14.2 (владелец: «Alfa OBD это читает»): засорённость сажевого фильтра по блоку Fiat, %. */
+        double soot = Double.NaN;
     }
 
-    static final java.util.Set<String> FIAT_TURBO = new java.util.HashSet<>(java.util.Arrays.asList("FIAT_189F", "FIAT_18A0", "FIAT_195A"));
+    static final java.util.Set<String> FIAT_TURBO = new java.util.HashSet<>(java.util.Arrays.asList("FIAT_189F", "FIAT_18A0", "FIAT_195A",
+            "FIAT_RAIL_CMD", "FIAT_RAIL", "FIAT_DPF_DP", "FIAT_SOOT_PCT"));
 
     /** Что отвечает: PID → да/нет (чтобы не спрашивать в каждом замере то, чего нет). */
     static final class Session {
@@ -274,7 +277,7 @@ final class DieselCheck {
             x.railCmd = f.getOrDefault("FRP_A_CMD", Double.NaN);
             x.railAct = f.getOrDefault("FRP_A", Double.NaN);
             x.dpfDp = j1979(0x7A).getOrDefault("DPF1_DP", Double.NaN);
-            if (Double.isNaN(x.boostAct) && !Boolean.FALSE.equals(fiat)) fiatTurbo(x);
+            if ((Double.isNaN(x.boostAct) || Double.isNaN(x.railAct) || Double.isNaN(x.dpfDp)) && !Boolean.FALSE.equals(fiat)) fiatTurbo(x);
             return x;
         }
 
@@ -297,6 +300,11 @@ final class DieselCheck {
                     case "FIAT_189F": x.vgtCmd = vgt(v.num); break;
                     case "FIAT_18A0": x.vgtAct = vgt(v.num); break;
                     case "FIAT_195A": x.fiatBoost = v.num; break;
+                    // 3.14.2: стандартных PID 6D/7A у Doblò нет — рампа (бар → кПа, как у стандарта) и сажевый фильтр из блока Fiat
+                    case "FIAT_RAIL_CMD": if (Double.isNaN(x.railCmd)) x.railCmd = v.num * 100; break;
+                    case "FIAT_RAIL": if (Double.isNaN(x.railAct)) x.railAct = v.num * 100; break;
+                    case "FIAT_DPF_DP": if (Double.isNaN(x.dpfDp)) x.dpfDp = v.num; break;
+                    case "FIAT_SOOT_PCT": x.soot = v.num; break;
                     default: break;
                 }
             }
@@ -394,6 +402,11 @@ final class DieselCheck {
             t += ". Если факт заметно и подолгу не догоняет команду — геометрия турбины подклинивает (нагар) или неисправен её привод; "
                     + "недодув блок отмечает ошибкой P0299, перенаддув — P0234. Допуск Fiat в открытых источниках не найден — здесь только цифры.";
             f.add(new Finding(INFO, t));
+        }
+        double soot = avg(l, x -> x.soot);
+        if (!Double.isNaN(soot)) {
+            f.add(new Finding(INFO, String.format(Locale.ROOT, "Сажевый фильтр: засорённость по расчёту блока %.0f %% (данные блока Fiat, OBDb FIAT-Panda). "
+                    + "При заполнении блок сам запускает выжиг; если выжиг не проходит — ставит ошибку и лампу.", soot)));
         }
         double maf = avg(l, x -> x.maf), map = avg(l, x -> x.map), iat = avg(l, x -> x.iat);
         if (!Double.isNaN(maf)) {

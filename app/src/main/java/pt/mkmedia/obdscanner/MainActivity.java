@@ -3863,6 +3863,9 @@ public class MainActivity extends Activity {
         dMaf = ui.metric("РАСХОД ВОЗДУХА", "г/с", Ui.GREEN, false);
         dVgt = ui.metric("ТУРБИНА: ФАКТ", "%", Ui.ORANGE, false);
         c.addView(ui.pair(dMaf.view, dVgt.view));
+        dRail = ui.metric("ДАВЛЕНИЕ В РАМПЕ", "бар", Ui.PINK, false);
+        dDpf = ui.metric("САЖЕВЫЙ ФИЛЬТР", "мбар", Ui.YELLOW, false);
+        c.addView(ui.pair(dRail.view, dDpf.view));
         for (int i = 0; i < ph.length; i++) {
             List<DieselCheck.Finding> fs = dieselPhases.get(ph[i][0]);
             if (fs == null) continue;
@@ -3884,7 +3887,7 @@ public class MainActivity extends Activity {
         c.addView(src);
     }
 
-    private Ui.Metric dRpm, dMap, dMaf, dVgt;
+    private Ui.Metric dRpm, dMap, dMaf, dVgt, dRail, dDpf;
 
     /** Замер одного этапа в фоне: ждёт нужных оборотов, потом secs секунд пишет замеры, обновляя панель. */
     private void runDieselPhase(int s, String[][] ph, int sel, TextView status, MeterView prog) {
@@ -3981,6 +3984,8 @@ public class MainActivity extends Activity {
         dMap.set(num(map, "%.0f"), Double.isNaN(map) ? "" : String.format(Locale.ROOT, "наддув %+.2f бар", (map - 101.3) / 100));
         dMaf.set(num(x.maf, "%.1f"), Double.isNaN(x.iat) ? "" : "воздух " + num(x.iat, "%.0f") + " °C");
         dVgt.set(num(x.vgtAct, "%.1f"), Double.isNaN(x.vgtCmd) ? "" : "задано " + num(x.vgtCmd, "%.1f") + " %");
+        dRail.set(num(x.railAct / 100, "%.0f"), Double.isNaN(x.railCmd) ? "" : "задано " + num(x.railCmd / 100, "%.0f"));
+        dDpf.set(num(x.dpfDp * 10, "%.0f"), Double.isNaN(x.soot) ? "перепад давления" : "засорён " + num(x.soot, "%.0f") + " %");
     }
 
     /** 3.13.1 (владелец: «такого рода тесты — отдельная кнопка „Тесты“, всё по смыслу»): все проверки с замерами в одном месте. */

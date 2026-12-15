@@ -158,7 +158,7 @@ public class DieselCheckTest {
         List<DieselCheck.Sample> d = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             DieselCheck.Sample x = s(2000 + i * 100, Double.NaN, Double.NaN);
-            x.speed = 40; x.vgtCmd = 70; x.vgtAct = 70 - i * 5; x.fiatBoost = 90;
+            x.speed = 40; x.vgtCmd = 70; x.vgtAct = 70 - i * 5; x.fiatBoost = 90; x.soot = 42;
             d.add(x);
         }
         String all = "";
@@ -169,6 +169,8 @@ public class DieselCheckTest {
         assertTrue(all, all.contains("геометрия — команда 70 %, фактически 60 %") && all.contains("давление наддува 90 кПа"));
         assertTrue(all, all.contains("Наибольшее расхождение команды и факта — 20 % (при 2400 об/мин)") && all.contains("P0299"));
         assertTrue(DieselCheck.FIAT_TURBO.contains("FIAT_18A0"));
+        assertTrue(all, all.contains("засорённость по расчёту блока 42 %"));
+        assertTrue(DieselCheck.FIAT_TURBO.contains("FIAT_RAIL") && DieselCheck.FIAT_TURBO.contains("FIAT_DPF_DP"));
         assertEquals(-0.1, DieselCheck.Session.vgt(99.9), 1e-9);
         assertEquals(1.9, DieselCheck.Session.vgt(1.9), 1e-9);
     }
