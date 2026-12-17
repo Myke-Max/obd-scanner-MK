@@ -334,7 +334,7 @@ final class ModelData {
                 {"gramsPerSecond", "г/с"}, {"gravity", "g"}, {"watts", "Вт"}, {"ohms", "Ом"}, {"milliohms", "мОм"},
                 {"centimeters", "см"}, {"meters", "м"}, {"megaohms", "МОм"}, {"days", "дн"}, {"liters per hour", "л/ч"},
                 {"litersPerHour", "л/ч"}, {"pascal", "Па"}, {"grams", "г"}, {"kilograms", "кг"}, {"hertz", "Гц"},
-                {"milligramsPerStroke", "мг/такт"}};
+                {"milligramsPerStroke", "мг/такт"}, {"cubicMillimetersPerStroke", "мм³/такт"}};
         for (String[] x : u) UNITS.put(x[0], x[1]);
     }
 

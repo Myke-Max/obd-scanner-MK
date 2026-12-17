@@ -3993,7 +3993,7 @@ public class MainActivity extends Activity {
                 {"FIAT_RAIL", "FRP_A", "ДАВЛЕНИЕ В РАМПЕ", "rail"}, {"FIAT_195A", "BP_A_ACT", "НАДДУВ", "boost"},
                 {"FIAT_18A0", "VGT_A_ACT", "ГЕОМЕТРИЯ ТУРБИНЫ", "vgt"}, {"EGR_A_ACT", "", "КЛАПАН EGR", "egr"},
                 {"FIAT_1003", "", "ОХЛАЖДАЮЩАЯ", "cool"}, {"FIAT_1900", "FRT_A", "ТОПЛИВО", "fuel"},
-                {"FIAT_OIL_DEGRAD", "", "ИЗНОС МАСЛА", "oil"}, {"FIAT_1955", "", "НАПРЯЖЕНИЕ", "volt"}};
+                {"FIAT_OIL_DEGRAD", "", "РЕСУРС МАСЛА", "oil"}, {"FIAT_1955", "", "НАПРЯЖЕНИЕ", "volt"}};
         List<View> tiles = new ArrayList<>();
         for (String[] w : want) {
             ModelData.Value v = m.get(w[0]);
@@ -4022,7 +4022,7 @@ public class MainActivity extends Activity {
             ModelData.Value cool = m.get("FIAT_1003");
             boolean warm = cool != null && cool.num >= ColdStart.WARM_C - 10;
             LinearLayout ic = ui.card();
-            ic.addView(ui.text("Поправки форсунок, мг/такт", 15f, Ui.TEXT, true));
+            ic.addView(ui.text("Поправки форсунок, мм³/такт", 15f, Ui.TEXT, true));
             TextView ih = ui.text(warm ? "Зелёная зона ±2 — норма на прогретом холостом (сервисная таблица Fiat, по fiatforum)."
                     : "Мотор не прогрет — оценивать поправки лучше на прогретом холостом; сейчас — только сравнение цилиндров.", 12f, Ui.TEXT2, false);
             ih.setPadding(0, ui.dp(2), 0, ui.dp(10));
@@ -4050,7 +4050,7 @@ public class MainActivity extends Activity {
         what.setPadding(ui.dp(4), 0, 0, ui.dp(8));
         c.addView(what);
         TextView intro = ui.text("Общие показатели дизеля по стандарту OBD — их отдаёт блок двигателя любой марки, если поддерживает (машины Евро-6 — чаще всего). "
-                + "У Fiat, Alfa Romeo и Lancia — ещё заводские показатели блока двигателя Marelli (засорённость фильтра, выжиги, пробег в блоке, поправки форсунок, износ масла). "
+                + "У Fiat, Alfa Romeo и Lancia — ещё заводские показатели блока двигателя Marelli (засорённость фильтра, выжиги, пробег в блоке, поправки форсунок, ресурс масла). "
                 + "Чего машина не отдаёт, того здесь нет. Двигатель лучше прогреть (вентилятор хоть раз включился).", 12.5f, Ui.TEXT2, false);
         intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
         c.addView(intro);
@@ -4378,7 +4378,7 @@ public class MainActivity extends Activity {
         iRail = ui.metric("ДАВЛЕНИЕ В РАМПЕ", "бар", Ui.PURPLE, true);
         c.addView(ui.pair(iRpm.view, iRail.view), ui.matchTop(10));
         LinearLayout live = ui.card();
-        live.addView(ui.text("Поправки форсунок сейчас, мг/такт", 15f, Ui.TEXT, true));
+        live.addView(ui.text("Поправки форсунок сейчас, мм³/такт", 15f, Ui.TEXT, true));
         iInj = new InjectorView(this);
         live.addView(iInj, ui.matchTop(8));
         c.addView(live);
@@ -4419,7 +4419,7 @@ public class MainActivity extends Activity {
                         + "больше остальных, течёт внутри.",
                 "Компрессия по цилиндрам — манометром через отверстия свечей накала."));
         c.addView(hand);
-        TextView src = ui.text("Норма поправок от −2 до +2 мг/такт на прогретом (90 °C и выше) холостом — сервисная таблица Fiat (по fiatforum), так же на "
+        TextView src = ui.text("Норма поправок от −2 до +2 мм³/такт на прогретом (90 °C и выше) холостом — сервисная таблица Fiat (по fiatforum), так же на "
                 + "форуме MultiECUScan. Для рампы, резкого газа и выключения норм в источниках нет — только цифры и сравнение с прошлыми проверками. "
                 + "Показатели — OBDb: FIAT-Panda, Alfa-Romeo-MiTo, FIAT-500, SAEJ1979 (github.com/OBDb, CC BY-SA 4.0); количество впрыска и расход — "
                 + "пробные, единицы в OBDb не подтверждены.", 11.5f, Ui.TEXT2, false);
@@ -4482,7 +4482,7 @@ public class MainActivity extends Activity {
             if (warm && worst >= 0) {
                 boolean bad = Math.abs(r.inj[worst]) > InjectorView.NORM;
                 fs.add(new DieselCheck.Finding(bad ? DieselCheck.WARN : DieselCheck.OK, String.format(Locale.ROOT,
-                        "Наибольшая поправка — цилиндр %d: %+.2f мг/такт. Норма от −2 до +2 на прогретом холостом (сервисная таблица Fiat, по fiatforum).%s",
+                        "Наибольшая поправка — цилиндр %d: %+.2f мм³/такт. Норма от −2 до +2 на прогретом холостом (сервисная таблица Fiat, по fiatforum).%s",
                         worst + 1, r.inj[worst], bad ? " За пределами нормы — форсунку этого цилиндра проверить." : " Все в норме.")));
             } else if (worst >= 0) {
                 fs.add(new DieselCheck.Finding(DieselCheck.INFO, "Охлаждающая ниже 90 °C — норму ±2 не применяю (она для прогретого мотора), только "
@@ -4640,7 +4640,7 @@ public class MainActivity extends Activity {
                 xl[i] = new SimpleDateFormat("dd.MM", Locale.ROOT).format(new Date(runs.get(i).start));
             }
             int[] ic4 = {Ui.CYAN, Ui.PINK, Ui.YELLOW, Ui.GREEN};
-            c.addView(chartCard("Поправки в первую минуту после пуска, мг/такт", new LineChart(this, d, ic4, new String[]{"ц1", "ц2", "ц3", "ц4"})
+            c.addView(chartCard("Поправки в первую минуту после пуска, мм³/такт", new LineChart(this, d, ic4, new String[]{"ц1", "ц2", "ц3", "ц4"})
                     .xLabels(xl).format("%+.1f"), d, "● голубой — цил. 1 · ● розовый — цил. 2 · ● жёлтый — цил. 3 · ● зелёный — цил. 4; по точке на запуск", "%+.1f"));
         }
         for (int i = n - 1; i >= 0 && i >= n - 12; i--) {
@@ -4917,7 +4917,7 @@ public class MainActivity extends Activity {
         how.addView(ui.steps(
                 "Здесь нажмите «Включить мост». Приложение остаётся подключённым к адаптеру.",
                 "Откройте AlfaOBD → меню → Preferences (настройки) → интерфейс по Wi‑Fi (ELM327 WLAN): адрес 127.0.0.1, порт 35000.",
-                "В AlfaOBD подключитесь к машине и сделайте одну операцию — например, сброс износа масла. Напишите мне, что и во сколько делали.",
+                "В AlfaOBD подключитесь к машине и сделайте одну операцию — например, «Oil change» — сброс счётчика масла после замены. Напишите мне, что и во сколько делали.",
                 "Вернитесь сюда и нажмите «Выключить мост». В AlfaOBD потом верните в настройках свой адаптер по Bluetooth."));
         c.addView(how);
         LinearLayout notes = ui.card();
@@ -5060,7 +5060,7 @@ public class MainActivity extends Activity {
         coldVolt = ui.metric("НАПРЯЖЕНИЕ", "В", Ui.GREEN, false);
         c.addView(ui.pair(coldFuel.view, coldVolt.view));
         LinearLayout ic = ui.card();
-        ic.addView(ui.text("Поправки форсунок, мг/такт", 15f, Ui.TEXT, true));
+        ic.addView(ui.text("Поправки форсунок, мм³/такт", 15f, Ui.TEXT, true));
         TextView ih = ui.text("Как блок выравнивает цилиндры. Зелёная зона ±2 — норма на прогретом холостом; на холодном — только "
                 + "сравнение цилиндров между собой.", 12f, Ui.TEXT2, false);
         ih.setPadding(0, ui.dp(2), 0, ui.dp(10));
@@ -5112,7 +5112,7 @@ public class MainActivity extends Activity {
             c.addView(chartCard("Охлаждающая, °C", new LineChart(this, cool, Ui.ORANGE).span(sec).format("%.0f")
                     .threshold(ColdStart.WARM_C, Ui.GREEN, "90 °C — прогрет"), new double[][]{cool}, null, "%.0f"));
             int[] ic4 = {Ui.CYAN, Ui.PINK, Ui.YELLOW, Ui.GREEN};
-            c.addView(chartCard("Поправки форсунок, мг/такт", new LineChart(this, inj, ic4, new String[]{"ц1", "ц2", "ц3", "ц4"})
+            c.addView(chartCard("Поправки форсунок, мм³/такт", new LineChart(this, inj, ic4, new String[]{"ц1", "ц2", "ц3", "ц4"})
                     .span(sec).format("%+.1f").band(-InjectorView.NORM, InjectorView.NORM, Ui.GREEN), inj,
                     "● голубой — цил. 1 · ● розовый — цил. 2 · ● жёлтый — цил. 3 · ● зелёный — цил. 4 · зелёная полоса — норма ±2 на прогретом", "%+.1f"));
         }
@@ -5120,7 +5120,7 @@ public class MainActivity extends Activity {
         c.addView(ui.button("💉  Проверка форсунок на прогретом", Ui.PRIMARY, false, () -> go(this::injectorScreen)), ui.matchTop(12));
         TextView src = ui.text("Показатели — заводские Fiat Marelli (OBDb FIAT-Panda, CC BY-SA 4.0; тот же 1.3 MultiJet). 90 °C — нижняя граница "
                 + "рабочей температуры охлаждающей (уже используется в приложении). Поправки форсунок оцениваются только на прогретом: норма "
-                + "от −2 до +2 мг/такт на прогретом холостом (сервисная таблица Fiat, по fiatforum). На холодном — только сравнение цилиндров.", 11.5f, Ui.TEXT2, false);
+                + "от −2 до +2 мм³/такт на прогретом холостом (сервисная таблица Fiat, по fiatforum). На холодном — только сравнение цилиндров.", 11.5f, Ui.TEXT2, false);
         src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(src);
     }
@@ -5301,7 +5301,7 @@ public class MainActivity extends Activity {
         dpfSoot = ui.metric("САЖА", last != null && !Double.isNaN(last.sootG) ? "г" : "%", Ui.YELLOW, true);
         dpfDp = ui.metric("ПЕРЕПАД ДАВЛЕНИЯ", "кПа", Ui.PURPLE, false);
         dpfKm = ui.metric("ПОСЛЕ ВЫЖИГА", "км", Ui.CYAN, false);
-        dpfOil = ui.metric(last != null && Double.isNaN(last.oil) && !Double.isNaN(last.ash) ? "ЗОЛА В ФИЛЬТРЕ" : "ИЗНОС МАСЛА",
+        dpfOil = ui.metric(last != null && Double.isNaN(last.oil) && !Double.isNaN(last.ash) ? "ЗОЛА В ФИЛЬТРЕ" : last != null && last.oilLeft ? "РЕСУРС МАСЛА" : "ИЗНОС МАСЛА",
                 last != null && Double.isNaN(last.oil) && !Double.isNaN(last.ash) ? "" : "%", Ui.GREEN, false);
         // 3.17.3 (снимок из сборки: у машины без этих показателей — пустые плитки «—»): показываются только те, что машина отдаёт
         List<View> dTiles = new ArrayList<>();
@@ -5572,7 +5572,7 @@ public class MainActivity extends Activity {
         else dpfSoot.set(DpfMonitor.f(x.soot, "%.0f"), Double.isNaN(x.soot) ? "" : x.sootUnit.equals("%") ? "засорённость (оценка блока)" : "до порога выжига");
         dpfDp.set(DpfMonitor.f(x.dp, "%.1f"), null);
         dpfKm.set(DpfMonitor.f(x.kmSince, "%.0f"), Double.isNaN(x.avgKm) ? "" : "обычно " + DpfMonitor.f(x.avgKm, "%.0f") + " км");
-        if (!Double.isNaN(x.oil)) dpfOil.set(DpfMonitor.f(x.oil, "%.0f"), x.oil >= 80 ? "скоро менять масло" : "по расчёту блока");
+        if (!Double.isNaN(x.oil)) dpfOil.set(DpfMonitor.f(x.oil, "%.0f"), x.oilLeft ? "осталось, по расчёту блока" : "по расчёту блока");   // 3.19.3: порог «скоро менять» был без источника
         else dpfOil.set(DpfMonitor.f(x.ash, "%.1f"), Double.isNaN(x.ash) ? "" : "зола (не выжигается)");
         if (dpfChart != null && dpfRunning) {
             List<DpfMonitor.Sample> copy;

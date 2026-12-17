@@ -16,7 +16,7 @@ import java.util.Set;
  * или «Стоп». Каждый замер — строка в журнале (уходит на компьютер владельца).
  * Показатели — заводские Fiat Marelli (OBDb FIAT-Panda, тот же 1.3 MultiJet). Итог — цифры: первая минута после запуска против
  * последней минуты записи; оценка поправок форсунок — только на прогретом, по той же норме с источником, что на экране «Дизель»
- * (от −2 до +2 мг/такт); своих порогов нет (правило проекта: оценки только с источником).
+ * (от −2 до +2 мм³/такт); своих порогов нет (правило проекта: оценки только с источником).
  */
 final class ColdStart {
     private ColdStart() {}
@@ -219,7 +219,7 @@ final class ColdStart {
                 if (s.n == 0) continue;
                 inj.append(String.format(Locale.ROOT, " ц%d %+.2f (%+.2f…%+.2f);", c + 1, s.avg, s.min, s.max));
             }
-            if (inj.length() > 0) sb.append(" Поправки форсунок, мг/такт:").append(inj, 0, inj.length() - 1).append(".");
+            if (inj.length() > 0) sb.append(" Поправки форсунок, мм³/такт:").append(inj, 0, inj.length() - 1).append(".");
             out.add(new DieselCheck.Finding(DieselCheck.INFO, sb.toString()));
         }
         // какая форсунка сильнее всех отличается от остальных и сильнее всех меняется от холодного к тёплому — только сравнение
@@ -244,11 +244,11 @@ final class ColdStart {
             }
         }
         if (far >= 0) {
-            String t = String.format(Locale.ROOT, "Сравнение форсунок между собой: сильнее остальных отличается цилиндр %d (на %.2f мг/такт от среднего остальных)", far + 1, farV);
-            if (moved >= 0) t += String.format(Locale.ROOT, "; сильнее всех меняется от холодного к тёплому — цилиндр %d (на %.2f мг/такт)", moved + 1, movedV);
+            String t = String.format(Locale.ROOT, "Сравнение форсунок между собой: сильнее остальных отличается цилиндр %d (на %.2f мм³/такт от среднего остальных)", far + 1, farV);
+            if (moved >= 0) t += String.format(Locale.ROOT, "; сильнее всех меняется от холодного к тёплому — цилиндр %d (на %.2f мм³/такт)", moved + 1, movedV);
             out.add(new DieselCheck.Finding(DieselCheck.INFO, t + "."));
         }
-        // норма — та же, что на экране «Дизель»: от −2 до +2 мг/такт на прогретом холостом (сервисная таблица Fiat, по fiatforum;
+        // норма — та же, что на экране «Дизель»: от −2 до +2 мм³/такт на прогретом холостом (сервисная таблица Fiat, по fiatforum;
         // так же на форуме MultiECUScan). На холодном моторе норму не применяю — источник говорит только о прогретом.
         List<Sample> hot = new ArrayList<>();
         for (Sample x : last.size() >= 3 ? last : run) if (warm(x)) hot.add(x);
@@ -263,12 +263,12 @@ final class ColdStart {
             if (worstCyl >= 0) {
                 boolean bad = Math.abs(worst) > 2;
                 out.add(new DieselCheck.Finding(bad ? DieselCheck.WARN : DieselCheck.OK, String.format(Locale.ROOT,
-                        "На прогретом (90 °C и выше) наибольшая поправка — цилиндр %d: %+.2f мг/такт. Норма — от −2 до +2 на прогретом двигателе "
+                        "На прогретом (90 °C и выше) наибольшая поправка — цилиндр %d: %+.2f мм³/такт. Норма — от −2 до +2 на прогретом двигателе "
                         + "на холостом (сервисная таблица Fiat, по fiatforum; так же на форуме MultiECUScan).%s", worstCyl + 1, worst,
                         bad ? " За пределами нормы — форсунку этого цилиндра проверить." : " Все в норме.")));
             }
         } else {
-            out.add(new DieselCheck.Finding(DieselCheck.INFO, "Норма поправок форсунок (от −2 до +2 мг/такт, сервисная таблица Fiat по fiatforum) "
+            out.add(new DieselCheck.Finding(DieselCheck.INFO, "Норма поправок форсунок (от −2 до +2 мм³/такт, сервисная таблица Fiat по fiatforum) "
                     + "относится к прогретому мотору на холостом, а до 90 °C запись не дошла — оценки по норме нет, только сравнение цилиндров."));
         }
         return out;

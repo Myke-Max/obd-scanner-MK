@@ -150,9 +150,9 @@ final class SimObd extends ObdConnection {
             case "223912": return "623912" + hex(0, 115);
             case "2218A5": return "6218A5" + hex(5);
             case "2218AE": return "6218AE" + hex(0);
-            case "223813": return "623813" + hex(22937 >> 8, 22937);        // износ масла ~35 %
+            case "223813": return "623813" + hex(22937 >> 8, 22937);        // ресурс масла ~35 %
             case "221009": return "621009" + hex(0, 0);
-            case "223800": return "623800" + hex(0, 30);                    // +0,30 мг/такт
+            case "223800": return "623800" + hex(0, 30);                    // +0,30 мм³/такт
             case "223801": return "623801" + hex(0xFF, 0xEC);               // −0,20
             case "223802": return "623802" + hex(0x01, 0x18);               // +2,80 — форсунка 3 «под подозрением»
             case "223803": return "623803" + hex(0, 10);

@@ -79,6 +79,8 @@ final class DpfMonitor {
         double rpm = Double.NaN, cool = Double.NaN, tIn = Double.NaN, tOut = Double.NaN, dp = Double.NaN, soot = Double.NaN,
                 sootG = Double.NaN, progress = Double.NaN, kmSince = Double.NaN, done = Double.NaN, interrupted = Double.NaN,
                 oil = Double.NaN, ash = Double.NaN, avgKm = Double.NaN, regenFlag = Double.NaN, egt = Double.NaN;
+        /** 3.19.3: oil — ресурс масла, который ОСТАЛСЯ (Fiat 22 3813), а не износ. */
+        boolean oilLeft;
         String sootUnit = "%";
 
         boolean empty() {
@@ -156,7 +158,7 @@ final class DpfMonitor {
             case "FIAT_DIST_SINCE_REGEN": if (Double.isNaN(x.kmSince)) x.kmSince = n; return;
             case "FIAT_REGEN_DONE": x.done = n; return;
             case "FIAT_REGEN_INTERRUPTED": x.interrupted = n; return;
-            case "FIAT_OIL_DEGRAD": if (Double.isNaN(x.oil)) x.oil = n; return;
+            case "FIAT_OIL_DEGRAD": if (Double.isNaN(x.oil)) { x.oil = n; x.oilLeft = true; } return;   // 3.19.3: у Fiat — сколько ресурса осталось (AlfaOBD)
             case "FIAT_AVG_DIST_REGENS": case "PF_REGEN_AVGD": if (Double.isNaN(x.avgKm)) x.avgKm = n; return;
             case "PF_REGEN_STAT": x.regenFlag = n; return;
             case "PF_REGEN_PCT": if (Double.isNaN(x.soot)) { x.soot = n; x.sootUnit = "% до порога"; } return;

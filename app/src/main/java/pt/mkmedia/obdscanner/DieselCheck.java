@@ -153,7 +153,7 @@ final class DieselCheck {
             f.add(new Finding(INFO, t));
         }
         Double oil = num(m, "FIAT_OIL_DEGRAD");
-        if (oil != null) f.add(new Finding(INFO, String.format(Locale.ROOT, "Износ (деградация) масла по расчёту блока: %.0f %%.", oil)));
+        if (oil != null) f.add(new Finding(INFO, String.format(Locale.ROOT, "Ресурс масла по расчёту блока: осталось %.0f %% (так это называет и AlfaOBD: «Remaining percentage of not exhausted engine oil»).", oil)));
         Double water = num(m, "FIAT_WATER_FUEL_KM");
         if (water != null && water > 0) {
             f.add(new Finding(WARN, String.format(Locale.ROOT, "Блок записал %.0f км с сигналом «вода в топливе».", water)));
