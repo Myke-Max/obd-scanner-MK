@@ -5,8 +5,6 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
 import java.net.Socket;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -67,13 +65,20 @@ public class BridgeTest {
     @Test
     public void programTalksToAdapterThroughBridge() throws Exception {
         LiveRelay.disabled = true;
-        PipedOutputStream appOut = new PipedOutputStream();
-        PipedInputStream adapterIn = new PipedInputStream(appOut, 65536);
-        PipedOutputStream adapterOut = new PipedOutputStream();
-        PipedInputStream appIn = new PipedInputStream(adapterOut, 65536);
-        fakeAdapter(adapterIn, adapterOut);
+        // адаптер — на сокете (трубы Java привязаны к потоку-читателю, а мост читает адаптер из своего потока)
+        java.net.ServerSocket fake = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+        Thread acc = new Thread(() -> {
+            try {
+                Socket a = fake.accept();
+                fakeAdapter(a.getInputStream(), a.getOutputStream());
+            } catch (Exception ignored) {
+            }
+        });
+        acc.start();
+        Socket link = new Socket("127.0.0.1", fake.getLocalPort());
+        acc.join(3000);
         ObdConnection obd = new ObdConnection();
-        obd.connectStreams("Тест", appIn, appOut, () -> { });
+        obd.connectStreams("Тест", link.getInputStream(), link.getOutputStream(), link);
         assertTrue("адаптер не отвечает при подключении", obd.carResponding);
 
         CountDownLatch done = new CountDownLatch(1);
