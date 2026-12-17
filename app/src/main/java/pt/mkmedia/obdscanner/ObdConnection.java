@@ -180,6 +180,48 @@ public class ObdConnection {
         return sb.toString();
     }
 
+    /**
+     * 3.17.2: прослушка шины (ATMA / STMA): команда, durationMs чтения всего, что адаптер выводит, потом любой символ — адаптер
+     * останавливается (документация ELM327: «monitoring continues until any character is received») — и ждём «>».
+     * Только чтение: адаптер в этом режиме сам ничего не посылает в машину.
+     */
+    public synchronized String monitor(String cmd, int durationMs) throws IOException {
+        while (in.available() > 0) in.read();
+        AppLog.log("→ " + cmd + " (слушаю " + durationMs + " мс)");
+        out.write((cmd + "\r").getBytes("US-ASCII"));
+        out.flush();
+        StringBuilder sb = new StringBuilder();
+        long end = System.currentTimeMillis() + durationMs;
+        try {
+            while (System.currentTimeMillis() < end && sb.length() < 600000) {
+                if (in.available() > 0) {
+                    int c = in.read();
+                    if (c < 0) throw new IOException("Соединение закрыто");
+                    sb.append((char) c);
+                } else {
+                    Thread.sleep(10);
+                }
+            }
+            out.write("\r".getBytes("US-ASCII"));
+            out.flush();
+            long stop = System.currentTimeMillis() + 3000;
+            while (System.currentTimeMillis() < stop) {
+                if (in.available() > 0) {
+                    int c = in.read();
+                    if (c < 0 || c == '>') break;
+                    sb.append((char) c);
+                } else {
+                    Thread.sleep(10);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Прервано");
+        }
+        AppLog.log("← прослушка: " + sb.length() + " знаков");
+        return sb.toString();
+    }
+
     public void close() {
         AppLog.log("Соединение закрыто");
         try {

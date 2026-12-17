@@ -138,6 +138,46 @@ final class ColdStart {
     }
 
     /** Итог записи — только цифры машины (без своих норм). */
+    /**
+     * 3.17.2 (журнал Doblò 17.12 12:25: 715 об/мин на 3-й секунде, на 4–5-й — 0 и 33, рампа 354 → 144 бар, с 6-й — 998;
+     * итог об этом молчал): мотор заглох после того, как завёлся — обороты 0 (мотор стоит). Только факт, без оценки.
+     */
+    static String stalls(List<Sample> all) {
+        boolean ran = false;
+        int n = 0;
+        long firstAt = -1, againAt = -1;
+        for (int i = 0; i < all.size(); i++) {
+            Sample x = all.get(i);
+            if (Double.isNaN(x.rpm)) continue;
+            if (x.rpm >= RUNNING_RPM) {
+                if (!ran) ran = true;
+                else if (firstAt >= 0 && againAt < 0) againAt = x.ms;
+                continue;
+            }
+            if (ran && x.rpm < 50) {
+                boolean before = false;
+                for (int k = i - 1; k >= 0; k--) {
+                    double r = all.get(k).rpm;
+                    if (Double.isNaN(r)) continue;
+                    before = r >= RUNNING_RPM;
+                    break;
+                }
+                if (before) {
+                    n++;
+                    if (firstAt < 0) firstAt = x.ms;
+                }
+            }
+        }
+        if (n == 0) return "";
+        return String.format(Locale.ROOT, "Мотор заглох после пуска: %d раз%s, первый раз на %s записи%s.", n, n == 1 ? "" : "а",
+                clock(firstAt), againAt > 0 ? ", снова завёлся на " + clock(againAt) : "");
+    }
+
+    private static String clock(long ms) {
+        long s = ms / 1000;
+        return String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
+    }
+
     static List<DieselCheck.Finding> summary(List<Sample> all) {
         List<DieselCheck.Finding> out = new ArrayList<>();
         List<Sample> run = running(all);
@@ -150,6 +190,8 @@ final class ColdStart {
         out.add(new DieselCheck.Finding(DieselCheck.INFO, String.format(Locale.ROOT,
                 "Записано %.1f мин работы мотора, замеров %d. Охлаждающая: %s → %s, топливо: %s → %s.",
                 (b.ms - a.ms) / 60000.0, run.size(), f(a.cool, "%.0f °C"), f(b.cool, "%.0f °C"), f(a.fuel, "%.0f °C"), f(b.fuel, "%.0f °C"))));
+        String st = stalls(all);
+        if (!st.isEmpty()) out.add(new DieselCheck.Finding(DieselCheck.WARN, st));
         List<List<Sample>> w = windows(run);
         List<Sample> first = w.get(0), last = w.get(1);
         String[] names = {"первая минута после запуска", "последняя минута записи"};

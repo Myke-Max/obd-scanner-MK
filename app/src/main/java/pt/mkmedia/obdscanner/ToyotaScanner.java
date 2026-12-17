@@ -276,6 +276,8 @@ public final class ToyotaScanner {
             } else {
                 answers += klinePass(obd, sb, found, done, 4, "9600 бод, пробуждение 35/15 мс", 0xF0, true);
             }
+            // 5. 3.17.2: шина CAN на контактах 6 и 14 — у Auris двигатель на K-line, а приборка и другие блоки могут быть на CAN
+            answers += canPass(obd, sb, found);
         } catch (IOException e) {
             AppLog.logError("опрос K-line", e);
             sb.append("Опрос прервался: ").append(e.getMessage()).append("\n");
@@ -305,7 +307,7 @@ public final class ToyotaScanner {
         List<Integer> responders = new ArrayList<>();
         AppLog.log("K-line: проход " + pass + " — " + how);
         for (int tt = 0x01; tt <= 0xEF; tt++) {
-            Progress.outer = "Проход " + pass + " из 4: поиск блоков (" + how + ")" + (pass < 4 ? " · потом чтение найденных и ещё проходов: " + (4 - pass) : " · потом чтение найденных — и конец");
+            Progress.outer = "Проход " + pass + " из 5: поиск блоков (" + how + ")" + " · потом чтение найденных и ещё проходов: " + (5 - pass);
             Progress.set("адрес " + String.format(Locale.ROOT, "%02X", tt), tt, 0xEF);
             if (klineSelect(obd, tt, tester, toyota9600)) {
                 responders.add(tt);
@@ -326,8 +328,8 @@ public final class ToyotaScanner {
         int answers = 0;
         int k = 0;
         for (int tt : responders) {
-            Progress.outer = String.format(Locale.ROOT, "Проход %d из 4: чтение найденных блоков — блок %d из %d (адрес %02X)%s",
-                    pass, ++k, responders.size(), tt, pass < 4 ? " · потом ещё проходов: " + (4 - pass) : " · последний проход");
+            Progress.outer = String.format(Locale.ROOT, "Проход %d из 5: чтение найденных блоков — блок %d из %d (адрес %02X) · потом ещё проходов: %d",
+                    pass, ++k, responders.size(), tt, 5 - pass);
             if (done.contains(tt)) {
                 sb.append(String.format(Locale.ROOT, "  блок %02X: уже прочитан в прошлом проходе%n", tt));
                 continue;
@@ -375,6 +377,124 @@ public final class ToyotaScanner {
             AppLog.log(String.format(Locale.ROOT, "K-line: %02X на подключение ответил «%s»", tt, r.trim()));
         }
         return ok;
+    }
+
+    /**
+     * 3.17.2 (владелец: «найди наконец способ глянуть пробег в блоках на Auris»): проход 5 — шина CAN на контактах 6/14.
+     * В журналах 06–07.12 у Auris двигатель отвечал по K-line (ISO 9141), а CAN проверялся только запросом 21 01 к 700–7E7
+     * (никто не ответил), и шину ни разу не слушали. Здесь, только чтение:
+     *  а) прослушка 500 и 250 кбит/с по 8 с (ATMA/STMA): какие кадры идут сами (приборка, ABS и др. шлют данные постоянно),
+     *     в каждом — поиск чисел, похожих на пробег (как в K-line, 150–450 тыс.);
+     *  б) блоки Toyota за шлюзом: запрос на 750 с расширенным адресом 00–FF (ATCEA; так Toyota адресует кузовные блоки —
+     *     запросы openpilot к Toyota: 0x750 с подадресом, ответ 0x758), у ответивших — чтение 21 01–FF;
+     *  в) приборка 7C0 (OBDb Toyota-Auris: 7C0 21 41 — «пробег после замены масла»): 21 00–FF и 1A 80–FF.
+     */
+    private static int canPass(ObdConnection obd, StringBuilder sb, Map<Long, List<String>> found) throws IOException {
+        int answers = 0;
+        boolean stn = false;
+        String ati = obd.send("STI", 1500);
+        if (ati.toUpperCase(Locale.ROOT).contains("STN")) stn = true;
+        String[][] speeds = {{"6", "500 кбит/с"}, {"8", "250 кбит/с"}};
+        String busProto = null;
+        for (String[] sp : speeds) {
+            Progress.outer = "Проход 5 из 5: шина CAN — слушаю " + sp[1] + " (8 с)";
+            obd.send("ATSP" + sp[0], 1500);
+            obd.send("ATH1", 1000);
+            obd.send("ATS1", 1000);
+            obd.send("ATCAF0", 1000);
+            String raw = obd.monitor(stn ? "STMA" : "ATMA", 8000);
+            obd.send("ATCAF1", 1000);
+            obd.send("ATH0", 1000);
+            Map<String, List<List<Integer>>> frames = parseFrames(raw);
+            int total = 0;
+            for (List<List<Integer>> l : frames.values()) total += l.size();
+            AppLog.log("CAN " + sp[1] + ": кадров " + total + ", разных ID " + frames.size()
+                    + (raw.toUpperCase(Locale.ROOT).contains("ERROR") ? ", адаптер: " + raw.trim().replaceAll("\\s+", " ").substring(0, Math.min(80, raw.trim().length())) : ""));
+            if (frames.isEmpty()) {
+                sb.append("Проход 5, CAN ").append(sp[1]).append(": шина молчит\n");
+                continue;
+            }
+            busProto = sp[0];
+            sb.append("Проход 5, CAN ").append(sp[1]).append(": кадров ").append(total).append(", разных ID ").append(frames.size()).append("\n");
+            for (Map.Entry<String, List<List<Integer>>> e : frames.entrySet()) {
+                List<List<Integer>> l = e.getValue();
+                AppLog.log("CAN " + sp[1] + " ID " + e.getKey() + ": кадров " + l.size() + ", первый " + hexList(l.get(0))
+                        + (l.size() > 1 ? ", последний " + hexList(l.get(l.size() - 1)) : ""));
+                // одно и то же значение в окне всего прослушивания — счётчик, а не датчик; ищем в первом и последнем кадре
+                nearKm(l.get(0), 0, "CAN " + sp[0] + " ID " + e.getKey());
+                if (l.size() > 1) nearKm(l.get(l.size() - 1), 0, "CAN " + sp[0] + " ID " + e.getKey());
+                for (List<Integer> fr : l.size() > 1 ? java.util.Arrays.asList(l.get(0), l.get(l.size() - 1)) : java.util.Collections.singletonList(l.get(0))) {
+                    for (int i = 0; i + 2 < fr.size(); i++) {
+                        if (flagLike(fr, i, 3)) continue;
+                        long v = ((long) fr.get(i) << 16) | (fr.get(i + 1) << 8) | fr.get(i + 2);
+                        if (v >= MIN_KM && v <= MAX_KM) found.computeIfAbsent(v, k -> new ArrayList<>()).add("5" + e.getKey() + " шина, байт " + i);
+                    }
+                }
+            }
+            break;
+        }
+        // активный опрос — на той скорости, где шина жива (иначе 500)
+        obd.send("ATSP" + (busProto == null ? "6" : busProto), 1500);
+        obd.send("ATH0", 1000);
+        obd.send("ATST 19", 1000);
+        // б) расширенные адреса за шлюзом 750
+        List<Integer> ext = new ArrayList<>();
+        obd.send("ATSH 750", 1000);
+        obd.send("ATCRA 758", 1000);
+        ModelData.flowControl(obd, "750");
+        for (int a = 0; a <= 0xFF; a++) {
+            Progress.outer = "Проход 5 из 5: блоки Toyota за шлюзом 750 — поиск, потом чтение найденных и приборки 7C0";
+            Progress.set(String.format(Locale.ROOT, "подадрес %02X", a), a + 1, 256);
+            obd.send(String.format(Locale.ROOT, "ATCEA %02X", a), 1000);
+            List<Integer> r = EcuScanner.udsRequest(obd, "2101", 600);
+            if (r != null) {
+                ext.add(a);
+                AppLog.log(String.format(Locale.ROOT, "Toyota: 750 подадрес %02X отвечает, 21 01 → %s", a, hexList(r)));
+            }
+        }
+        if (ext.isEmpty()) sb.append("Проход 5, шлюз 750: никто не ответил\n");
+        else {
+            List<String> ids = new ArrayList<>();
+            for (int a : ext) ids.add(String.format(Locale.ROOT, "%02X", a));
+            sb.append("Проход 5, шлюз 750: отвечают подадреса ").append(String.join(", ", ids)).append("\n");
+            for (int a : ext) {
+                obd.send(String.format(Locale.ROOT, "ATCEA %02X", a), 1000);
+                ModelData.flowControl(obd, "750");
+                int ok = scanLids(obd, String.format(Locale.ROOT, "5E%02X", a), found, 1000);
+                answers += ok;
+                sb.append(String.format(Locale.ROOT, "  подадрес %02X: данных отдал — %d%n", a, ok));
+            }
+        }
+        obd.send("ATCEA", 1000);   // без расширенного адреса
+        // в) приборка 7C0
+        select(obd, 0x7C0);
+        int ok = scanService(obd, "57C0", found, 1000, 0x21, 0x00, 0xFF, 1);
+        ok += scanService(obd, "57C0", found, 1000, 0x1A, 0x80, 0xFF, 1);
+        answers += ok;
+        sb.append("Проход 5, приборка 7C0: данных отдала — ").append(ok).append("\n");
+        obd.send("ATFCSM 0", 1000);
+        obd.send("ATAR", 1000);
+        return answers;
+    }
+
+    /** Кадры прослушки: «ID байты…» (заголовки и пробелы включены) → ID → список кадров. */
+    static Map<String, List<List<Integer>>> parseFrames(String raw) {
+        Map<String, List<List<Integer>>> m = new LinkedHashMap<>();
+        for (String line : raw.split("[\\r\\n]+")) {
+            String t = line.trim().toUpperCase(Locale.ROOT);
+            if (t.isEmpty() || !t.matches("[0-9A-F]{3}( [0-9A-F]{2})+|[0-9A-F]{2} [0-9A-F]{2} [0-9A-F]{2} [0-9A-F]{2}( [0-9A-F]{2})+")) continue;
+            String[] p = t.split(" ");
+            String id;
+            int from;
+            if (p[0].length() == 3) { id = p[0]; from = 1; }
+            else { id = p[0] + p[1] + p[2] + p[3]; from = 4; }
+            List<Integer> data = new ArrayList<>();
+            for (int i = from; i < p.length; i++) data.add(Integer.parseInt(p[i], 16));
+            if (data.isEmpty()) continue;
+            List<List<Integer>> l = m.computeIfAbsent(id, k -> new ArrayList<>());
+            if (l.size() < 2000) l.add(data);
+        }
+        return m;
     }
 
     private static void select(ObdConnection obd, int req) throws IOException {

@@ -205,6 +205,11 @@ final class SimObd extends ObdConnection {
     }
 
     @Override
+    @Override
+    public synchronized String monitor(String cmd, int durationMs) {
+        return "";
+    }
+
     public synchronized String send(String cmd, int timeoutMs) {
         if (delayMs > 0) {
             try {

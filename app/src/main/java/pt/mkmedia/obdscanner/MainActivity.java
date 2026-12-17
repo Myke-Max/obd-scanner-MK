@@ -102,6 +102,8 @@ public class MainActivity extends Activity {
 
     // последнее чтение ошибок
     private List<String> dtcStored = null, dtcPending = null, dtcPermanent = null;
+    /** 3.17.2: коды из собственной памяти блока двигателя (UDS 19 02), которых нет в OBD 03/07/0A. */
+    private List<String> dtcEcu = new ArrayList<>();
     /** 3.13.6: машина не ответила ни на один запрос ошибок (03/07/0A) — это не «ошибок нет». */
     private boolean dtcNoAnswer = false;
     /** 3.13.8 (владелец: «не понимаю, когда тест начался, закончился, когда нажимать следующий»): строка состояния замеров дизеля. */
@@ -360,7 +362,7 @@ public class MainActivity extends Activity {
         if (connected) {
             LinearLayout sum = ui.card();
             LinearLayout sr = ui.hbox();
-            int nErr = dtcStored == null ? -1 : dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+            int nErr = dtcStored == null ? -1 : dtcStored.size() + dtcPending.size() + dtcPermanent.size() + dtcEcu.size();
             sr.addView(homeCell(nErr < 0 ? "—" : nErr == 0 ? "✓" : String.valueOf(nErr), "ошибки",
                     nErr < 0 ? Ui.TEXT2 : nErr == 0 ? Ui.GREEN : Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }), Ui.weight(1));
             sr.addView(homeCell(voltage.isEmpty() ? "—" : voltage.replace("V", "").trim(), "вольт", voltage.isEmpty() ? Ui.TEXT2 : voltageColor(),
@@ -475,7 +477,7 @@ public class MainActivity extends Activity {
 
     private String dtcSummaryShort() {
         if (dtcStored == null) return "Прочитать и расшифровать коды, стереть";
-        int n = dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+        int n = dtcStored.size() + dtcPending.size() + dtcPermanent.size() + dtcEcu.size();
         if (n == 0 && dtcNoAnswer) return "Машина не ответила — обновить";
         return n == 0 ? "Ошибок нет ✓" : "Найдено: " + n;
     }
@@ -587,7 +589,11 @@ public class MainActivity extends Activity {
                         : "Среди связанных устройств адаптера OBD не видно. Свяжите адаптер в настройках Bluetooth телефона (PIN обычно 1234 "
                         + "или 0000) или посмотрите все устройства ниже.", 13f, Ui.TEXT2, false));
             }
-            for (BluetoothDevice d : obdList) c.addView(ui.listRow("🔵", Ui.PRIMARY, nameOf(d), "Bluetooth · " + d.getAddress(), () -> connect(d)));
+            for (BluetoothDevice d : obdList) {
+                long okAt = prefs().getLong("bt_ok_" + d.getAddress(), 0);
+                c.addView(ui.listRow("🔵", Ui.PRIMARY, nameOf(d), okAt > 0 ? "подключался " + HistoryStore.date(okAt) : "ещё не подключался",
+                        () -> connect(d)));
+            }
             if (!other.isEmpty()) {
                 if (showAllBt) {
                     c.addView(ui.label("Остальные устройства Bluetooth"));
@@ -796,6 +802,7 @@ public class MainActivity extends Activity {
             lastVin = SimObd.VIN;
             supportedPids = null;
             dtcStored = dtcPending = dtcPermanent = null;
+        dtcEcu = new ArrayList<>();
             readiness = null;
             resetChecks();
             lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
@@ -830,8 +837,12 @@ public class MainActivity extends Activity {
         void run(ObdConnection c) throws Exception;
     }
 
+    private volatile String pendingBtAddr = "";
+
     private void connect(BluetoothDevice dev) {
-        prefs().edit().putString("last_bt_addr", dev.getAddress()).apply();   // 3.14: последний адаптер — первым на экране подключения
+        // 3.17.2 (журнал 17.12 12:23–12:24: дважды по 20 с пытался подключиться к «OBDLink MX» — его нет в машине, работает
+        // «OBDLink MX+ 94014»): последний адаптер запоминается только после удачного подключения
+        pendingBtAddr = dev.getAddress();
         connectWith(dev.getName() != null ? dev.getName() : dev.getAddress(), c -> c.connect(dev),
                 "Адаптер связан с телефоном в настройках Bluetooth.");
     }
@@ -844,6 +855,7 @@ public class MainActivity extends Activity {
         voltage = "";
         supportedPids = null;
         dtcStored = dtcPending = dtcPermanent = null;
+        dtcEcu = new ArrayList<>();
         readiness = null;
         lastDtcText = lastLiveText = lastScanText = dtcExtra = "";
         resetChecks();
@@ -865,6 +877,11 @@ public class MainActivity extends Activity {
                 obd = c;
                 demoMode = false;
                 connected = true;
+                if (!pendingBtAddr.isEmpty()) {
+                    prefs().edit().putString("last_bt_addr", pendingBtAddr)
+                            .putLong("bt_ok_" + pendingBtAddr, System.currentTimeMillis()).apply();
+                    pendingBtAddr = "";
+                }
                 voltage = obd.send("ATRV", 1500).replace(">", "").trim();
                 protocol = obd.send("ATDP", 1500).replace(">", "").replace("AUTO,", "").trim();
                 if (c.carResponding) {
@@ -1232,7 +1249,7 @@ public class MainActivity extends Activity {
             readDtc();
             return;
         }
-        int total = dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+        int total = dtcStored.size() + dtcPending.size() + dtcPermanent.size() + dtcEcu.size();
         LinearLayout sum = ui.card();
         LinearLayout r = ui.hbox();
         boolean silent = total == 0 && dtcNoAnswer;
@@ -1264,6 +1281,7 @@ public class MainActivity extends Activity {
         dtcSection(c, "Сохранённые", dtcStored, Ui.RED);
         dtcSection(c, "Ожидающие (ещё не подтверждены)", dtcPending, Ui.ORANGE);
         dtcSection(c, "Постоянные (сброс их не стирает)", dtcPermanent, Ui.PURPLE);
+        if (!dtcEcu.isEmpty()) dtcSection(c, "В памяти блока двигателя (заводские, могут быть без лампы)", dtcEcu, Ui.ORANGE);
 
         LinearLayout btns = ui.hbox();
         btns.setPadding(0, ui.dp(16), 0, 0);
@@ -1390,6 +1408,21 @@ public class MainActivity extends Activity {
             sb.append("Ошибки остальных блоков VAG:\n\n").append(vag);
             extra.append("Ошибки остальных блоков VAG:\n\n").append(vag).append("\n");
         }
+        // 3.17.2 (журнал Doblò 15.12: 03 → 43 00, «ошибок нет», а в блоке двигателя P0806 — Alfa OBD её видит: заводская ошибка
+        // без лампы в OBD 03 не попадает): память ошибок блока двигателя по UDS (ISO 14229, служба 19 02, маска FF)
+        List<String> ecuCodes = new ArrayList<>();
+        if (obd.can && !EcuScanner.vagCar(vin, carMake())) {
+            for (String[] e : readEngineMemory()) {
+                if (allCodes.contains(e[0]) || ecuCodes.contains(e[0])) continue;
+                ecuCodes.add(e[0]);
+                if (ecuCodes.size() == 1) sb.append("В ПАМЯТИ БЛОКА ДВИГАТЕЛЯ (заводские, могут быть без лампы):\n");
+                sb.append("  ").append(e[0]).append(" — ").append(DtcDatabase.describe(e[0], carMake())).append(" · ").append(e[1]).append("\n");
+            }
+            if (!ecuCodes.isEmpty()) sb.append("\n");
+            DtcInfo.load(ecuCodes);
+        }
+        final List<String> ecuF = ecuCodes;
+        ui(() -> dtcEcu = ecuF);
         HistoryStore.Entry cur = new HistoryStore.Entry(System.currentTimeMillis(), vin, mil, found.get(0), found.get(1), found.get(2));
         HistoryStore.Entry prev = HistoryStore.lastFor(HistoryStore.readAll(getFilesDir()), vin);
         String diff = prev != null ? HistoryStore.diffText(prev, cur) : "Это первая проверка этой машины в приложении.\n";
@@ -1406,6 +1439,34 @@ public class MainActivity extends Activity {
         dtcExtra = extra.toString().trim();
         dtcTime = System.currentTimeMillis();
         dtcStored = found.get(0);
+    }
+
+    /**
+     * 3.17.2: память ошибок блока двигателя по UDS (19 02 FF) — адрес 7E0 (на 29-битном CAN — 18DA10F1). Только чтение.
+     * Возвращает {код, состояние}. Статус ISO 14229: бит 0 — ошибка сейчас, бит 3 — подтверждена, бит 2 — ожидает.
+     */
+    private List<String[]> readEngineMemory() {
+        List<String[]> out = new ArrayList<>();
+        try {
+            ModelData.physicalMode(obd);
+            ModelData.address(obd, "7E0", "7E8");
+            List<Integer> r = EcuScanner.udsRequest(obd, "1902FF", 3000);
+            AppLog.log("Память ошибок блока двигателя (19 02 FF): " + (r == null ? "нет ответа" : r.toString()));
+            if (r != null && r.size() >= 3 && r.get(0) == 0x59) {
+                for (int i = 3; i + 3 < r.size(); i += 4) {
+                    int a = r.get(i), b = r.get(i + 1), st = r.get(i + 3);
+                    if (a == 0 && b == 0) continue;
+                    if ((st & 0x0D) == 0) continue;   // только «не проверялось» — не ошибка
+                    String state = (st & 0x01) != 0 ? "есть сейчас" : (st & 0x08) != 0 ? "подтверждена, сохранена" : "ожидает подтверждения";
+                    out.add(new String[]{ObdParser.dtcCode(a, b), state});
+                }
+            }
+        } catch (IOException e) {
+            AppLog.logError("память ошибок блока двигателя", e);
+        } finally {
+            ModelData.normalMode(obd, "Память ошибок блока двигателя");
+        }
+        return out;
     }
 
     private void confirmClear() {
@@ -4646,6 +4707,7 @@ public class MainActivity extends Activity {
             List<String> all = new ArrayList<>(dtcStored);
             all.addAll(dtcPending);
             all.addAll(dtcPermanent);
+            all.addAll(dtcEcu);
             int n = 0;
             for (String code : all) {
                 if (!DpfMonitor.dpfCode(code)) continue;
