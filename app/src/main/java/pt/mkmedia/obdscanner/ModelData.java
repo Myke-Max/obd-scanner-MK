@@ -552,6 +552,16 @@ final class ModelData {
         flowControl(obd, h);
     }
 
+    /** 3.19.0: забыть, что адаптер был настроен (после моста адаптер настраивается заново — reinit), ничего ему не посылая. */
+    static void forget(ObdConnection obd) {
+        synchronized (held) {
+            held.remove(obd);
+        }
+        synchronized (protoBefore) {
+            protoBefore.remove(obd);
+        }
+    }
+
     /** Вернуть протокол, который был до 29-битных адресов (если переключали). */
     static void restoreProto(ObdConnection obd) throws IOException {
         String p;

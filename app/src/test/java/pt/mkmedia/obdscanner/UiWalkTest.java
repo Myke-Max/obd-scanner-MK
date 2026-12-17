@@ -219,6 +219,7 @@ public class UiWalkTest {
                 {"dieselScreen", "Дизельный мотор", "стандарту", "не отдала"},
                 {"engineTestScreen", "Тест двигателя", "Начать тест"},
                 {"injectorScreen", "Проверка форсунок", "Холостой"},
+                {"bridgeScreen", "Мост для AlfaOBD", "настоящим адаптером"},
         };
         int n = 4;
         for (String[] sc : screens) {

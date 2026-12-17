@@ -4850,6 +4850,122 @@ public class MainActivity extends Activity {
         return "✓ Выключение записано: блок отвечал " + num(injDecay.answeredSec, "%.0f") + " с. Можно заводить.";
     }
 
+    // ============================== 3.19.0: мост для другой программы ==============================
+
+    /**
+     * 3.19.0 (владелец: «приложение для записи журнала Bluetooth без меню разработчика»; «делай»): мост — AlfaOBD или Car Scanner
+     * подключаются к приложению как к адаптеру Wi‑Fi (127.0.0.1:35000), приложение передаёт их команды в настоящий адаптер и пишет
+     * всё в журнал (Bridge, ObdConnection.bridge). Журнал уходит на компьютер сам.
+     */
+    private void bridgeScreen() {
+        LinearLayout c = page("Мост для AlfaOBD", null, null);
+        final int s = screen;
+        if (demoMode) {
+            c.addView(emptyCard("🧪", "Только с настоящим адаптером", "Мост передаёт команды другой программы в адаптер машины. "
+                    + "С демо-машиной он не работает — подключите адаптер.", null, null));
+            return;
+        }
+        if (!connected || obd == null) {
+            c.addView(emptyCard("🔌", "Адаптер не подключён", "Сначала подключите приложение к адаптеру, как обычно: мост работает через это соединение.",
+                    "Подключить", this::onConnectClicked));
+            return;
+        }
+        LinearLayout hero = ui.card();
+        TextView st = ui.text("", 18f, Ui.TEXT, true);
+        hero.addView(st);
+        TextView sub = ui.text("", 13f, Ui.TEXT2, false);
+        sub.setPadding(0, ui.dp(4), 0, 0);
+        hero.addView(sub);
+        TextView cnt = ui.text("", 13f, Ui.TEXT, false);
+        cnt.setPadding(0, ui.dp(8), 0, 0);
+        hero.addView(cnt);
+        hero.addView(ui.button(Bridge.running ? "■  Выключить мост" : "▶  Включить мост", Bridge.running ? Ui.ORANGE : Ui.GREEN, true, () -> {
+            if (Bridge.running) {
+                Bridge.stop();
+                AppLog.log("Мост: выключен кнопкой");
+            } else {
+                bridgeStart();
+            }
+            refresh();
+        }), ui.matchTop(12));
+        c.addView(hero);
+        Runnable upd = () -> {
+            boolean on = Bridge.running;
+            st.setText(!on ? "Мост выключен" : Bridge.clientOn ? "● Программа подключена" : "● Мост включён — жду программу");
+            st.setTextColor(!on ? Ui.TEXT : Bridge.clientOn ? Ui.GREEN : Ui.PRIMARY);
+            sub.setText(on ? "Адрес " + Bridge.HOST + ", порт " + Bridge.PORT + ". " + Bridge.state : Bridge.state);
+            cnt.setText(Bridge.commands == 0 ? "" : "Команд записано: " + Bridge.commands + (Bridge.last.isEmpty() ? "" : " · последняя: " + Bridge.last));
+        };
+        upd.run();
+        final Handler h = new Handler(Looper.getMainLooper());
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (screen != s) return;
+                upd.run();
+                h.postDelayed(this, 1000);
+            }
+        }, 1000);
+
+        c.addView(ui.label("Как записать операцию AlfaOBD"));
+        LinearLayout how = ui.card();
+        how.addView(ui.steps(
+                "Здесь нажмите «Включить мост». Приложение остаётся подключённым к адаптеру.",
+                "Откройте AlfaOBD → меню → Preferences (настройки) → интерфейс по Wi‑Fi (ELM327 WLAN): адрес 127.0.0.1, порт 35000.",
+                "В AlfaOBD подключитесь к машине и сделайте одну операцию — например, сброс износа масла. Напишите мне, что и во сколько делали.",
+                "Вернитесь сюда и нажмите «Выключить мост». В AlfaOBD потом верните в настройках свой адаптер по Bluetooth."));
+        c.addView(how);
+        LinearLayout notes = ui.card();
+        notes.addView(ui.text("Car Scanner: настройки → адаптер → Wi‑Fi, адрес 127.0.0.1, порт 35000.", 12.5f, Ui.TEXT2, false));
+        TextView n2 = ui.text("Если программа пишет, что нет Wi‑Fi, — включите Wi‑Fi на телефоне (подойдёт любая сеть) и подключитесь снова.", 12.5f, Ui.TEXT2, false);
+        n2.setPadding(0, ui.dp(6), 0, 0);
+        notes.addView(n2);
+        TextView n3 = ui.text("Мост сам в машину ничего не посылает — только передаёт то, что делает программа, и записывает. Всё, что программа "
+                + "пошлёт, уходит в машину как есть: делайте в ней только то, что собирались.", 12.5f, Ui.TEXT2, false);
+        n3.setPadding(0, ui.dp(6), 0, 0);
+        notes.addView(n3);
+        TextView n4 = ui.text("Пока мост включён, остальное в приложении ждёт; после выключения адаптер настраивается заново.", 12.5f, Ui.TEXT2, false);
+        n4.setPadding(0, ui.dp(6), 0, 0);
+        notes.addView(n4);
+        c.addView(notes, ui.matchTop(8));
+        TextView src = ui.text("Порт 35000 — обычный порт адаптеров ELM327 Wi‑Fi; в AlfaOBD адрес и порт адаптера Wi‑Fi задаются в Preferences "
+                + "(alfaobd.com/androidhelp.html). Примет ли AlfaOBD адрес самого телефона — проверяется первой попыткой.", 11f, Ui.TEXT2, false);
+        src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(src);
+    }
+
+    private void bridgeStart() {
+        if (dpfRunning || coldRunning || injBusy) {
+            toast("Сначала остановите слежение, запись или проверку — мост занимает адаптер целиком.");
+            return;
+        }
+        liveRunning = false;
+        final ObdConnection o = obd;
+        // служба переднего плана: иначе Android 14+ усыпит приложение, пока на экране AlfaOBD (startService — приложение на экране)
+        try {
+            startService(new Intent(this, BridgeService.class));
+        } catch (RuntimeException e) {
+            AppLog.log("Мост: служба не запустилась: " + e);
+        }
+        Bridge.start(o, why -> {
+            try {
+                stopService(new Intent(this, BridgeService.class));
+            } catch (RuntimeException ignored) {
+            }
+            worker.submit(() -> {
+                ModelData.forget(o);
+                try {
+                    o.reinit();
+                    AppLog.log("Мост: адаптер настроен заново");
+                } catch (IOException e) {
+                    AppLog.logError("мост: настройка адаптера после моста", e);
+                    connected = false;
+                }
+                ui(this::refresh);
+            });
+        });
+    }
+
     /** 3.13.1 (владелец: «такого рода тесты — отдельная кнопка „Тесты“, всё по смыслу»): все проверки с замерами в одном месте. */
     private void testsScreen() {
         LinearLayout c = page("Тесты", null, null);
@@ -4875,6 +4991,10 @@ public class MainActivity extends Activity {
         c.addView(ui.label("Проверки, которые машина делает сама"));
         c.addView(ui.tile("🧪", "Самопроверки блока", "Результаты проверок датчиков в поездках: лямбда, катализатор, пропуски зажигания", Ui.YELLOW,
                 () -> { if (needConnection()) go(this::mode06Screen); }));
+        c.addView(ui.label("Запись другой программы"));
+        c.addView(ui.tile("📼", "Мост для AlfaOBD", Bridge.running ? "● Мост включён · команд " + Bridge.commands
+                        : "Записать, что делает AlfaOBD или Car Scanner (сброс, выжиг), — без меню разработчика", Ui.PURPLE,
+                () -> go(this::bridgeScreen)));
     }
 
     /** 3.13 (владелец, Doblò 1.3 MJ: «на холодную плавают обороты»): запись холодного запуска до прогрева — ColdStart. */

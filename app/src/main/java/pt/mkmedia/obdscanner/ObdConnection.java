@@ -185,6 +185,100 @@ public class ObdConnection {
      * останавливается (документация ELM327: «monitoring continues until any character is received») — и ждём «>».
      * Только чтение: адаптер в этом режиме сам ничего не посылает в машину.
      */
+    /** 3.19.0: настроить адаптер заново (после моста другая программа могла поменять протокол, заголовки, эхо). */
+    public synchronized void reinit() throws IOException {
+        if (in == null || out == null) return;
+        init();
+    }
+
+    /**
+     * 3.19.0 (владелец: «чтобы не возиться с меню разработчика»): мост — байты другой программы (AlfaOBD, Car Scanner), которая
+     * подключилась к приложению как к адаптеру Wi‑Fi, идут в адаптер как есть, ответы адаптера — обратно как есть. Каждая команда
+     * и ответ (до «>») — в журнал через log. Пока мост работает, соединение занято только им (метод держит блокировку соединения).
+     * Кончается, когда программа отключилась, stop поднят или связь с адаптером пропала.
+     */
+    public synchronized void bridge(InputStream cin, OutputStream cout, java.util.concurrent.atomic.AtomicBoolean stop, BridgeLog log) throws IOException {
+        if (in == null || out == null) throw new IOException("адаптер не подключён");
+        while (in.available() > 0) in.read();
+        final OutputStream aout = out;
+        Thread up = new Thread(() -> {
+            byte[] buf = new byte[512];
+            StringBuilder cmd = new StringBuilder();
+            try {
+                int n;
+                while (!stop.get() && (n = cin.read(buf)) > 0) {
+                    aout.write(buf, 0, n);
+                    aout.flush();
+                    for (int i = 0; i < n; i++) {
+                        char ch = (char) (buf[i] & 0xFF);
+                        if (ch == '\r' || ch == '\n') {
+                            if (cmd.length() > 0) log.command(cmd.toString().trim());
+                            cmd.setLength(0);
+                        } else if (cmd.length() < 300) {
+                            cmd.append(ch);
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                if (!stop.get()) log.note("программа: " + e.getMessage());
+            } finally {
+                stop.set(true);
+            }
+        }, "bridge-up");
+        up.start();
+        StringBuilder resp = new StringBuilder();
+        byte[] b = new byte[1024];
+        try {
+            while (!stop.get()) {
+                int avail = in.available();
+                if (avail <= 0) {
+                    Thread.sleep(3);
+                    continue;
+                }
+                int n = in.read(b, 0, Math.min(avail, b.length));
+                if (n < 0) throw new IOException("Соединение с адаптером закрыто");
+                try {
+                    cout.write(b, 0, n);
+                    cout.flush();
+                } catch (IOException e) {
+                    break;   // программа отключилась
+                }
+                for (int i = 0; i < n; i++) {
+                    char ch = (char) (b[i] & 0xFF);
+                    if (ch == '>') {
+                        log.response(resp.toString());
+                        resp.setLength(0);
+                    } else if (resp.length() < 4000) {
+                        resp.append(ch);
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            stop.set(true);
+            if (resp.length() > 0) log.response(resp.toString());
+            try {
+                cin.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                up.join(1500);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** 3.19.0: куда мост пишет команды и ответы. */
+    public interface BridgeLog {
+        void command(String cmd);
+
+        void response(String text);
+
+        void note(String text);
+    }
+
     public synchronized String monitor(String cmd, int durationMs) throws IOException {
         while (in.available() > 0) in.read();
         AppLog.log("→ " + cmd + " (слушаю " + durationMs + " мс)");
