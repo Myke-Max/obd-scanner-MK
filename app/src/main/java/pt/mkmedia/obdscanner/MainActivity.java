@@ -1452,6 +1452,7 @@ public class MainActivity extends Activity {
             ModelData.address(obd, "7E0", "7E8");
             List<Integer> r = EcuScanner.udsRequest(obd, "1902FF", 3000);
             AppLog.log("Память ошибок блока двигателя (19 02 FF): " + (r == null ? "нет ответа" : r.toString()));
+            List<String> dtcs = new ArrayList<>();
             if (r != null && r.size() >= 3 && r.get(0) == 0x59) {
                 for (int i = 3; i + 3 < r.size(); i += 4) {
                     int a = r.get(i), b = r.get(i + 1), st = r.get(i + 3);
@@ -1459,6 +1460,19 @@ public class MainActivity extends Activity {
                     if ((st & 0x0D) == 0) continue;   // только «не проверялось» — не ошибка
                     String state = (st & 0x01) != 0 ? "есть сейчас" : (st & 0x08) != 0 ? "подтверждена, сохранена" : "ожидает подтверждения";
                     out.add(new String[]{ObdParser.dtcCode(a, b), state});
+                    dtcs.add(String.format(Locale.ROOT, "%02X%02X%02X", a, b, r.get(i + 2)));
+                }
+            }
+            // 3.17.5 (владелец: «от какого числа ошибка?»): даты у блока нет — снимок условий (19 04) и доп. данные (19 06)
+            // в журнал, со значениями тех же показателей сейчас (время работы мотора, пуски — насколько выросли с тех пор)
+            for (int k = 0; k < dtcs.size() && k < 5; k++) {
+                String code = out.get(k)[0];
+                List<Integer> e = EcuScanner.udsRequest(obd, "1906" + dtcs.get(k) + "FF", 3000);
+                if (e != null && e.size() > 5 && e.get(0) == 0x59) AppLog.log("Блок двигателя " + code + " доп. данные (19 06): " + AllModules.hex(e));
+                List<Integer> sn = EcuScanner.udsRequest(obd, "1904" + dtcs.get(k) + "FF", 3000);
+                if (sn != null && sn.size() > 6 && sn.get(0) == 0x59) {
+                    AppLog.log("Блок двигателя " + code + " снимок условий (19 04): " + AllModules.hex(sn));
+                    AllModules.logSnapshot(obd, "Блок двигателя", code, sn);
                 }
             }
         } catch (IOException e) {

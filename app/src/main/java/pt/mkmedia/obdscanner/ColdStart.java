@@ -169,8 +169,11 @@ final class ColdStart {
             }
         }
         if (n == 0) return "";
-        return String.format(Locale.ROOT, "Мотор заглох после пуска: %d раз%s, первый раз на %s записи%s.", n, n == 1 ? "" : "а",
-                clock(firstAt), againAt > 0 ? ", снова завёлся на " + clock(againAt) : "");
+        // 3.17.5 (владелец 17.12: «это я выключил — свеча не прогрелась»): заглох мотор или его выключили ключом, по ответам блока
+        // не различить (после выключения блок ещё отвечает) — пишем «остановился», без оценки
+        return String.format(Locale.ROOT, "Мотор остановился после пуска: %d раз%s, первый раз на %s записи%s "
+                        + "(заглох или выключен ключом — по данным блока не различить).", n, n == 1 ? "" : "а",
+                clock(firstAt), againAt > 0 ? ", снова заведён на " + clock(againAt) : "");
     }
 
     private static String clock(long ms) {
@@ -191,7 +194,7 @@ final class ColdStart {
                 "Записано %.1f мин работы мотора, замеров %d. Охлаждающая: %s → %s, топливо: %s → %s.",
                 (b.ms - a.ms) / 60000.0, run.size(), f(a.cool, "%.0f °C"), f(b.cool, "%.0f °C"), f(a.fuel, "%.0f °C"), f(b.fuel, "%.0f °C"))));
         String stall = stalls(all);
-        if (!stall.isEmpty()) out.add(new DieselCheck.Finding(DieselCheck.WARN, stall));
+        if (!stall.isEmpty()) out.add(new DieselCheck.Finding(DieselCheck.INFO, stall));
         List<List<Sample>> w = windows(run);
         List<Sample> first = w.get(0), last = w.get(1);
         String[] names = {"первая минута после запуска", "последняя минута записи"};

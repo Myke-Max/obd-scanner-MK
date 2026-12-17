@@ -273,6 +273,7 @@ final class AllModules {
                 if (sn != null && sn.size() > 5 && sn.get(0) == 0x59) {
                     f.snap = true;
                     AppLog.log("Все блоки: " + m.id() + " " + f.code + " снимок условий (19 04): " + hex(sn));
+                    if (n <= 3) logSnapshot(obd, "Все блоки: " + m.id(), f.code, sn);
                 }
             }
             return;
@@ -366,10 +367,69 @@ final class AllModules {
         return sb.toString().trim();
     }
 
-    private static String hex(List<Integer> r) {
+    static String hex(List<Integer> r) {
         StringBuilder s = new StringBuilder();
         for (int b : r) s.append(String.format(Locale.ROOT, "%02X ", b));
         return s.toString().trim();
+    }
+
+    /** Чтение показателя блока сейчас (22 DID): байты данных или null, если блок не отдал. */
+    interface DidReader {
+        List<Integer> read(int did) throws IOException;
+    }
+
+    /**
+     * 3.17.5 (владелец: «от какого числа ошибка P0806?»): календаря у блока нет. Снимок условий (19 04, ISO 14229-1: 59 04,
+     * код 3 байта, статус, затем записи: номер записи, число показателей, у каждого DID 2 байта и данные) хранит показатели
+     * на момент записи ошибки (у Doblò Alfa OBD показывает в нём время работы мотора и число пусков). Длину данных стандарт
+     * в ответе не даёт — её узнаём, читая тот же DID сейчас: заодно видно, на сколько он вырос с тех пор. Только чтение.
+     * Возвращает строки {запись, DID, тогда (hex), сейчас (hex), тогда (число), сейчас (число)}; где длина неизвестна — стоп.
+     */
+    static List<String[]> snapshotNow(List<Integer> sn, DidReader reader) throws IOException {
+        List<String[]> out = new ArrayList<>();
+        if (sn == null || sn.size() < 8 || sn.get(0) != 0x59 || sn.get(1) != 0x04) return out;
+        java.util.Map<Integer, List<Integer>> cache = new java.util.HashMap<>();
+        int p = 6;
+        while (p + 1 < sn.size()) {
+            int rec = sn.get(p), cnt = sn.get(p + 1);
+            p += 2;
+            for (int k = 0; k < cnt; k++) {
+                if (p + 1 >= sn.size()) return out;
+                int did = (sn.get(p) << 8) | sn.get(p + 1);
+                p += 2;
+                if (!cache.containsKey(did)) cache.put(did, reader.read(did));
+                List<Integer> now = cache.get(did);
+                if (now == null || now.isEmpty() || p + now.size() > sn.size()) {
+                    AppLog.log(String.format(Locale.ROOT, "Снимок условий: DID %04X сейчас не читается — длину не узнать, разбор остановлен", did));
+                    return out;
+                }
+                List<Integer> then = sn.subList(p, p + now.size());
+                p += now.size();
+                out.add(new String[]{String.format(Locale.ROOT, "%02X", rec), String.format(Locale.ROOT, "%04X", did), hex(then), hex(now),
+                        uint(then), uint(now)});
+            }
+        }
+        return out;
+    }
+
+    /** Беззнаковое число из 1–4 байт (старший первым), иначе "". */
+    private static String uint(List<Integer> b) {
+        if (b.isEmpty() || b.size() > 4) return "";
+        long v = 0;
+        for (int x : b) v = (v << 8) | x;
+        return Long.toString(v);
+    }
+
+    /** Снимок условий (ответ 19 04) и текущие значения тех же показателей — в журнал. Блок уже выбран. */
+    static void logSnapshot(ObdConnection obd, String who, String code, List<Integer> sn) throws IOException {
+        for (String[] x : snapshotNow(sn, did -> {
+            List<Integer> r = EcuScanner.udsRequest(obd, String.format(Locale.ROOT, "22%04X", did), 2000);
+            return r != null && r.size() > 3 && r.get(0) == 0x62 && r.get(1) == (did >> 8) && r.get(2) == (did & 0xFF)
+                    ? new ArrayList<>(r.subList(3, r.size())) : null;
+        })) {
+            AppLog.log(String.format(Locale.ROOT, "%s %s снимок, запись %s, DID %s: тогда %s (%s), сейчас %s (%s)",
+                    who, code, x[0], x[1], x[2], x[4], x[3], x[5]));
+        }
     }
 
     /** Текст для отчёта. */
