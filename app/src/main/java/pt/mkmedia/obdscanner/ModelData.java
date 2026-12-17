@@ -511,6 +511,14 @@ final class ModelData {
     }
 
     static void address(ObdConnection obd, Command c) throws IOException {
+        // 3.14.5 (журнал Doblò 17.12): на 29-битном CAN блок двигателя Fiat на режим 01 по своему адресу отвечает 7F 01 11 —
+        // стандартные PID (режим 01) спрашиваем общим адресом, ответ — от любого блока (как в «Замерах дизеля»)
+        if (obd.can29 && "01".equals(c.s) && c.h.length() != 4) {
+            restoreProto(obd);
+            obd.send("ATSH 7DF", 1000);
+            obd.send("ATAR", 1000);
+            return;
+        }
         address(obd, c.h, c.r, c.pr, c.ts);
     }
 
