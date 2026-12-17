@@ -1795,7 +1795,7 @@ public class MainActivity extends Activity {
         TextView title = ui.text("", 16f, Ui.PRIMARY, true);
         TextView instr = ui.text("", 13.5f, Ui.TEXT, false);
         instr.setPadding(0, ui.dp(6), 0, ui.dp(8));
-        TextView live = ui.text("—", 26f, Ui.TEXT, true);
+        TextView live = ui.text("—", 15f, Ui.TEXT, true);
         ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
         bar.setProgressTintList(ColorStateList.valueOf(Ui.PRIMARY));
@@ -1803,6 +1803,13 @@ public class MainActivity extends Activity {
         stepCard.addView(instr);
         stepCard.addView(live);
         stepCard.addView(bar, ui.matchTop(8));
+        // 3.16: текущие обороты, температура и напряжение — плитками
+        etRpm = ui.metric("ОБОРОТЫ", "об/мин", Ui.CYAN, true);
+        etCool = ui.metric("ОХЛАЖДАЮЩАЯ", "°C", Ui.ORANGE, false);
+        etVolt = ui.metric("НАПРЯЖЕНИЕ", "В", Ui.GREEN, false);
+        LinearLayout etRow = ui.pair(etCool.view, etVolt.view);
+        stepCard.addView(etRpm.view, ui.matchTop(12));
+        stepCard.addView(etRow, ui.matchTop(10));
         TextView skip = ui.button("Пропустить шаг", Ui.TEXT2, false, () -> engineSkip = true);
         stepCard.addView(skip, ui.matchTop(10));
         stepCard.setVisibility(View.GONE);
@@ -1815,6 +1822,8 @@ public class MainActivity extends Activity {
         c.addView(start, ui.matchTop(12));
         c.addView(stepCard, ui.matchTop(12));
     }
+
+    private Ui.Metric etRpm, etCool, etVolt;
 
     private void runEngineTest(int s, LinearLayout c, LinearLayout stepCard, TextView title, TextView instr, TextView live, ProgressBar bar) {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -1864,9 +1873,16 @@ public class MainActivity extends Activity {
                         final int prog = (int) Math.min(1000, got * 1000 / engineStepMs);
                         final boolean inRange = ok;
                         onScreen(s, () -> {
-                            live.setText(txt);
-                            live.setTextColor(inRange ? Ui.TEXT : Ui.ORANGE);
+                            live.setText(inRange ? "Идёт замер" : "Держите 2200–2800 об/мин");
+                            live.setTextColor(inRange ? Ui.GREEN : Ui.ORANGE);
                             bar.setProgress(prog);
+                            if (etRpm != null) {
+                                etRpm.set(rpm == null ? "—" : String.format(Locale.ROOT, "%.0f", rpm), inRange ? "" : "вне диапазона шага");
+                                etRpm.value.setTextColor(inRange ? Ui.TEXT : Ui.ORANGE);
+                                if (rpm != null) etRpm.spark.add(rpm);
+                                etCool.set(cool == null ? "—" : String.format(Locale.ROOT, "%.0f", cool), null);
+                                etVolt.set(volt == null ? "—" : String.format(Locale.ROOT, "%.1f", volt), null);
+                            }
                         });
                     }
                     if (engineStop || screen != s) return;
