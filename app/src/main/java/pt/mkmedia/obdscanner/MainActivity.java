@@ -118,15 +118,19 @@ public class MainActivity extends Activity {
     // 3.13: запись холодного запуска (ColdStart)
     private final List<ColdStart.Sample> coldSamples = new ArrayList<>();
     private volatile boolean coldRunning = false;
-    // 3.15: монитор сажевого фильтра (как VAG DPF)
+    // 3.15/3.16: фильтр и регенерация (монитор как VAG DPF)
     private final List<DpfMonitor.Sample> dpfSamples = new ArrayList<>();
     private volatile boolean dpfRunning = false;
-    private String dpfNote = "", dpfLastEvent = "";
+    private volatile String dpfLastEvent = "";
+    private String dpfNote = "";
     private final DpfMonitor.Tracker dpfTracker = new DpfMonitor.Tracker();
-    private TextView dpfStatusView, dpfStatusSub, dpfTimeView;
-    private LinearLayout dpfHead;
+    private DpfMonitor.Sample dpfSnap;
+    private TextView dpfStatusView, dpfStatusSub, dpfTimeView, dpfProgText;
+    private RingView dpfRing;
+    private LinearLayout dpfProgRow;
     private MeterView dpfProgMeter;
-    private Ui.Metric dpfTin, dpfTout, dpfSoot, dpfDp, dpfKm, dpfRpm;
+    private LineChart dpfChart;
+    private Ui.Metric dpfTin, dpfTout, dpfSoot, dpfDp, dpfKm, dpfOil;
     private String coldNote = "";
     private TextView coldStatusView, coldNowView, coldTimeView, coldCoolView;
     private MeterView coldCoolMeter;
@@ -373,9 +377,17 @@ public class MainActivity extends Activity {
                 Ui.GREEN, () -> go(this::testsScreen)));
 
         c.addView(ui.label("Состояние машины"));
+        if (dpfRunning) {
+            View dr = ui.listRow("🔥", Ui.RED, dpfTracker.active ? "Идёт выжиг сажевого фильтра" : "Слежение за сажевым фильтром",
+                    dpfTracker.active ? "Не глушите мотор · открыть" : "Выжига сейчас нет · открыть", () -> go(this::dpfScreen));
+            c.addView(dr);
+        }
+        c.addView(ui.tile("🧯", "Фильтр и регенерация", "Сажевый фильтр: состояние, идёт ли выжиг, слежение с уведомлением, история выжигов",
+                Ui.RED, () -> { if (needConnection()) go(this::dpfScreen); }), ui.matchTop(0));
+        c.addView(new View(this), new LinearLayout.LayoutParams(1, ui.dp(12)));
         c.addView(ui.pair(
                 ui.tile("🛠", "Состояние узлов", "Сажевый фильтр, форсунки, масло, коробка, шины", Ui.ORANGE, () -> { if (needConnection()) go(this::conditionScreen); }),
-                ui.tile("🧯", "Дизельный мотор", dieselShort.isEmpty() ? "Сажевый фильтр (DPF) и его выжиг, турбина, EGR, давление топлива" : dieselShort,
+                ui.tile("⛽", "Дизельный мотор", dieselShort.isEmpty() ? "Турбина, EGR, давление топлива, форсунки" : dieselShort,
                         Ui.ORANGE, () -> { if (needConnection()) go(this::dieselScreen); })));
         c.addView(ui.pair(
                 ui.tile("🔋", "Батарея гибрида", "Ячейки, здоровье и заряд высоковольтной батареи", Ui.GREEN, () -> { if (needConnection()) go(this::hvScreen); }),
@@ -2246,8 +2258,10 @@ public class MainActivity extends Activity {
             card.addView(ui.text(t.names.get(k), 13f, Ui.TEXT2, false));
             card.addView(ui.text(st == null ? "нет значений" : String.format(Locale.ROOT, "мин %.1f · средн %.1f · макс %.1f", st[0], st[1], st[2]), 15f, Ui.TEXT, true));
             if (st != null) {
-                ChartView ch = new ChartView(this, t.column(k));
-                card.addView(ch, new LinearLayout.LayoutParams(-1, ui.dp(90)));
+                LineChart ch = new LineChart(this, t.column(k), TRIP_COLORS[k % TRIP_COLORS.length]).span(t.duration()).format(st[2] - st[0] >= 20 ? "%.0f" : "%.1f");
+                LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(-1, ui.dp(150));
+                chp.topMargin = ui.dp(8);
+                card.addView(ch, chp);
             }
             LinearLayout.LayoutParams lp = Ui.match();
             lp.topMargin = ui.dp(8);
@@ -2255,74 +2269,36 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** График всей записи (все точки, без ограничения по числу). */
-    private static final class ChartView extends View {
-        private final double[][] d;
-        private final int[] colors;
-        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint zero = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-
-        ChartView(Context c, double[] d) {
-            this(c, new double[][]{d}, new int[]{Ui.CYAN});
-        }
-
-        /** 3.14: несколько линий на общей шкале (например, 4 форсунки). */
-        ChartView(Context c, double[][] d, int[] colors) {
-            super(c);
-            this.d = d;
-            this.colors = colors;
-            p.setStyle(android.graphics.Paint.Style.STROKE);
-            p.setStrokeWidth(c.getResources().getDisplayMetrics().density * 1.5f);
-            zero.setColor(Ui.STROKE);
-            zero.setStrokeWidth(c.getResources().getDisplayMetrics().density);
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas c) {
-            double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
-            int len = 0;
-            for (double[] s : d) {
-                len = Math.max(len, s.length);
-                for (double v : s) if (!Double.isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-            }
-            if (lo > hi || len < 2) return;
-            if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
-            float w = getWidth(), h = getHeight();
-            if (lo < 0 && hi > 0) {
-                float y0 = (float) (h - 2 - (h - 4) * (0 - lo) / (hi - lo));
-                c.drawLine(0, y0, w, y0, zero);
-            }
-            for (int k = 0; k < d.length; k++) {
-                p.setColor(colors[k % colors.length]);
-                android.graphics.Path path = new android.graphics.Path();
-                boolean pen = false;
-                for (int i = 0; i < d[k].length; i++) {
-                    if (Double.isNaN(d[k][i])) { pen = false; continue; }
-                    float x = w * i / (len - 1), y = (float) (h - 2 - (h - 4) * (d[k][i] - lo) / (hi - lo));
-                    if (pen) path.lineTo(x, y); else path.moveTo(x, y);
-                    pen = true;
-                }
-                c.drawPath(path, p);
-            }
-        }
-    }
+    private static final int[] TRIP_COLORS = {Ui.CYAN, Ui.ORANGE, Ui.GREEN, Ui.PURPLE, Ui.PINK, Ui.YELLOW};
 
     /** 3.14: карточка с графиком всей записи: заголовок, диапазон, сам график, подпись цветов. */
     private View chartCard(String title, double[][] series, int[] colors, String legend, String fmt) {
+        return chartCard(title, new LineChart(this, series, colors, null).format(fmt), series, legend, fmt);
+    }
+
+    /**
+     * 3.16: карточка графика — заголовок, «мин … макс», график LineChart (сетка, подписи, палец — значения), подпись цветов
+     * точками нужного цвета.
+     */
+    private View chartCard(String title, LineChart chart, double[][] series, String legend, String fmt) {
         LinearLayout card = ui.card();
         double lo = Double.MAX_VALUE, hi = -Double.MAX_VALUE;
         for (double[] sr : series) for (double v : sr) if (!Double.isNaN(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
         LinearLayout hr = ui.hbox();
-        hr.addView(ui.text(title, 14f, Ui.TEXT, true), Ui.weight(1));
-        if (lo <= hi) hr.addView(ui.text(String.format(Locale.ROOT, fmt + " … " + fmt, lo, hi), 12.5f, Ui.TEXT2, false));
+        hr.addView(ui.text(title, 14.5f, Ui.TEXT, true), Ui.weight(1));
+        if (lo <= hi) hr.addView(ui.chip(String.format(Locale.ROOT, fmt + " … " + fmt, lo, hi), Ui.TEXT2));
         card.addView(hr);
-        ChartView ch = new ChartView(this, series, colors);
-        card.addView(ch, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(110)));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(170));
+        cp.topMargin = ui.dp(10);
+        card.addView(chart, cp);
         if (legend != null) {
             TextView lg = ui.text(legend, 11.5f, Ui.TEXT2, false);
-            lg.setPadding(0, ui.dp(4), 0, 0);
+            lg.setPadding(0, ui.dp(6), 0, 0);
             card.addView(lg);
         }
+        TextView hint = ui.text("Проведите пальцем по графику — значения в этой точке.", 10.5f, Ui.alpha(Ui.TEXT2, 0xA0), false);
+        hint.setPadding(0, ui.dp(4), 0, 0);
+        card.addView(hint);
         LinearLayout.LayoutParams lp = ui.matchTop(0);
         lp.bottomMargin = ui.dp(10);
         card.setLayoutParams(lp);
@@ -3776,7 +3752,7 @@ public class MainActivity extends Activity {
                 + "Чего машина не отдаёт, того здесь нет. Двигатель лучше прогреть (вентилятор хоть раз включился).", 12.5f, Ui.TEXT2, false);
         intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
         c.addView(intro);
-        c.addView(ui.button("🔥  Монитор сажевого фильтра (идёт ли выжиг)", Ui.RED, false, () -> go(this::dpfScreen)), ui.matchTop(0));
+        c.addView(ui.button("🔥  Фильтр и регенерация — идёт ли выжиг, слежение", Ui.RED, false, () -> go(this::dpfScreen)), ui.matchTop(0));
         if (dieselOnce == null) {
             LinearLayout prog = progressCard(s, "Читаю показатели дизеля…");
             c.addView(prog);
@@ -4025,7 +4001,7 @@ public class MainActivity extends Activity {
                 ui.tile("💨", "Замеры дизеля", "Холостой, 2500 об/мин, разгон: топливо, турбина, EGR, сажевый фильтр", Ui.ORANGE, () -> { if (needConnection()) go(this::dieselPhasesScreen); }),
                 ui.tile("🏁", "Разгон и расход", "Таймер 0–60 и 0–100 км/ч, расход топлива сейчас", Ui.CYAN, () -> { if (needConnection()) go(this::perfScreen); })));
         c.addView(ui.label("Сажевый фильтр"));
-        c.addView(ui.tile("🔥", "Монитор сажевого фильтра", dpfRunning ? "● Идёт слежение" : "Идёт ли выжиг, сколько выполнено, км после прошлого — с уведомлением (дизель Fiat)",
+        c.addView(ui.tile("🔥", "Фильтр и регенерация", dpfRunning ? "● Идёт слежение за выжигом" : "Идёт ли выжиг, сажа, км после прошлого — слежение с уведомлением",
                 Ui.RED, () -> { if (needConnection()) go(this::dpfScreen); }));
         c.addView(ui.label("Электрика"));
         c.addView(ui.tile("🔋", "Аккумулятор и стартер", batteryText.isEmpty() ? "Напряжение, просадка и время прокрутки при пуске, зарядка" : batteryText,
@@ -4140,11 +4116,14 @@ public class MainActivity extends Activity {
                 cool[i] = x.cool;
                 for (int k = 0; k < 4; k++) inj[k][i] = x.inj[k];
             }
-            String span = "от 0:00 до " + clock(copy.get(n - 1).ms);
-            c.addView(chartCard("Обороты, об/мин", new double[][]{rpm}, new int[]{Ui.CYAN}, span, "%.0f"));
-            c.addView(chartCard("Охлаждающая, °C", new double[][]{cool}, new int[]{Ui.ORANGE}, span, "%.0f"));
-            c.addView(chartCard("Поправки форсунок, мг/такт", inj, new int[]{Ui.CYAN, Ui.PINK, Ui.YELLOW, Ui.GREEN},
-                    "голубой — цил. 1 · розовый — цил. 2 · жёлтый — цил. 3 · зелёный — цил. 4 · линия — ноль", "%+.1f"));
+            double sec = copy.get(n - 1).ms / 1000.0;
+            c.addView(chartCard("Обороты, об/мин", new LineChart(this, rpm, Ui.CYAN).span(sec).format("%.0f"), new double[][]{rpm}, null, "%.0f"));
+            c.addView(chartCard("Охлаждающая, °C", new LineChart(this, cool, Ui.ORANGE).span(sec).format("%.0f")
+                    .threshold(ColdStart.WARM_C, Ui.GREEN, "90 °C — прогрет"), new double[][]{cool}, null, "%.0f"));
+            int[] ic4 = {Ui.CYAN, Ui.PINK, Ui.YELLOW, Ui.GREEN};
+            c.addView(chartCard("Поправки форсунок, мг/такт", new LineChart(this, inj, ic4, new String[]{"ц1", "ц2", "ц3", "ц4"})
+                    .span(sec).format("%+.1f").band(-InjectorView.NORM, InjectorView.NORM, Ui.GREEN), inj,
+                    "● голубой — цил. 1 · ● розовый — цил. 2 · ● жёлтый — цил. 3 · ● зелёный — цил. 4 · зелёная полоса — норма ±2 на прогретом", "%+.1f"));
         }
         TextView src = ui.text("Показатели — заводские Fiat Marelli (OBDb FIAT-Panda, CC BY-SA 4.0; тот же 1.3 MultiJet). 90 °C — нижняя граница "
                 + "рабочей температуры охлаждающей (уже используется в приложении). Поправки форсунок оцениваются только на прогретом: норма "
@@ -4243,63 +4222,100 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 3.15 (владелец: «найди приложение VAG DPF и сделай аналогично»): слежение за сажевым фильтром Fiat — DpfMonitor. */
+    /**
+     * 3.16 (владелец: «отдельный раздел — фильтр и регенерация, всё, что с этим связано, и на других машинах»): состояние
+     * фильтра, идёт ли выжиг, слежение с уведомлением (3.15, как VAG DPF), график, история выжигов, счётчики блока, ошибки
+     * фильтра, все показатели и пояснения. Показатели — DpfMonitor (стандарт OBD, Fiat, база модели).
+     */
     private void dpfScreen() {
-        LinearLayout c = page("Сажевый фильтр", null, null);
+        LinearLayout c = page("Фильтр и регенерация", dpfRunning ? null : "Обновить", () -> { dpfSnap = null; screen++; refresh(); });
+        final int s = screen;
         if (adapterBlocks(c)) return;
         if (kline()) {
-            c.addView(klineCard("Монитор сажевого фильтра"));
+            c.addView(klineCard("Сажевый фильтр"));
             return;
         }
         List<DpfMonitor.Sample> have;
         synchronized (dpfSamples) {
             have = new ArrayList<>(dpfSamples);
         }
-        DpfMonitor.Sample last = have.isEmpty() ? null : have.get(have.size() - 1);
-        if (!dpfRunning && have.isEmpty()) {
-            LinearLayout how = ui.card();
-            how.addView(ui.text("Как это работает", 15f, Ui.TEXT, true));
-            TextView hs = ui.text("Дизель Fiat 1.3 MultiJet. Приложение раз в 2 секунды спрашивает блок двигателя про сажевый фильтр и "
-                    + "показывает, идёт ли выжиг. Когда выжиг начнётся или закончится — уведомление со звуком и вибрация.", 12.5f, Ui.TEXT2, false);
-            hs.setPadding(0, ui.dp(2), 0, ui.dp(8));
-            how.addView(hs);
-            how.addView(ui.steps("Мотор заведён, адаптер подключён — нажмите «Следить».",
-                    "Можно ехать: экран не гаснет. Телефон лучше на зарядке.",
-                    "Идёт выжиг — не глушите мотор, по возможности 15–20 минут езды без остановок."));
-            c.addView(how);
+        DpfMonitor.Sample last = dpfRunning && !have.isEmpty() ? have.get(have.size() - 1) : dpfSnap;
+        if (last == null && !dpfRunning) {
+            LinearLayout prog = progressCard(s, "Читаю сажевый фильтр…");
+            c.addView(prog);
+            boolean fiat = DieselCheck.isFiat(carMake(), lastVin);
+            screenTask(s, c, prog, "Сажевый фильтр не прочитан", () -> {
+                DpfMonitor.Sample x;
+                try {
+                    x = DpfMonitor.read(obd, DpfMonitor.sources(fiat, model()), 0, null);
+                } finally {
+                    ModelData.release(obd, "Сажевый фильтр");
+                }
+                AppLog.log("Сажевый фильтр (разово): " + DpfMonitor.line(x));
+                ui(() -> {
+                    dpfSnap = x;
+                    if (screen == s) refresh();
+                });
+            });
+            return;
         }
-        dpfHead = ui.card();
+        if (last != null && last.empty() && !dpfRunning) {
+            c.addView(emptyCard("📭", "Машина не отдаёт показатели сажевого фильтра",
+                    "Ни стандартные PID фильтра (SAE J1979), ни заводские показатели из базы для этой машины не ответили. Бывает у бензиновых "
+                            + "машин и у дизелей без сажевого фильтра или со старым протоколом. Проверьте модель в базе (главный экран › «📚 Модель»).",
+                    "📚  Выбрать модель в базе", () -> go(this::modelPickScreen)));
+            return;
+        }
+
+        // ---- главное: кольцо и состояние ----
+        LinearLayout hero = ui.card();
         LinearLayout hr = ui.hbox();
-        hr.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        dpfStatusView = ui.text("—", 20f, Ui.TEXT, true);
-        hr.addView(dpfStatusView, Ui.weight(1));
-        dpfTimeView = ui.text("", 14f, Ui.TEXT2, false);
-        hr.addView(dpfTimeView);
-        dpfHead.addView(hr);
+        dpfRing = new RingView(this, 108);
+        hr.addView(dpfRing);
+        LinearLayout ht = ui.vbox();
+        ht.setPadding(ui.dp(14), 0, 0, 0);
+        dpfStatusView = ui.text("—", 19f, Ui.TEXT, true);
+        ht.addView(dpfStatusView);
         dpfStatusSub = ui.text("", 12.5f, Ui.TEXT2, false);
-        dpfStatusSub.setPadding(0, ui.dp(2), 0, ui.dp(8));
-        dpfHead.addView(dpfStatusSub);
+        dpfStatusSub.setPadding(0, ui.dp(4), 0, 0);
+        ht.addView(dpfStatusSub);
+        dpfTimeView = ui.chip("", Ui.TEXT2);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+        tp.topMargin = ui.dp(8);
+        ht.addView(dpfTimeView, tp);
+        hr.addView(ht, Ui.weight(1));
+        hero.addView(hr);
+        dpfProgRow = ui.vbox();
         LinearLayout pr = ui.hbox();
-        pr.addView(ui.text("Выжиг: выполнено", 13f, Ui.TEXT2, false), Ui.weight(1));
+        pr.addView(ui.text("Выжиг выполнен", 12.5f, Ui.TEXT2, false), Ui.weight(1));
+        dpfProgText = ui.text("—", 12.5f, Ui.TEXT, true);
+        pr.addView(dpfProgText);
+        dpfProgRow.addView(pr);
         dpfProgMeter = new MeterView(this);
-        dpfHead.addView(pr);
-        dpfHead.addView(dpfProgMeter, ui.matchTop(6));
-        c.addView(dpfHead, ui.matchTop(8));
+        dpfProgRow.addView(dpfProgMeter, ui.matchTop(6));
+        hero.addView(dpfProgRow, ui.matchTop(12));
+        c.addView(hero);
+
+        // ---- плитки ----
         dpfTin = ui.metric("ВХОД ФИЛЬТРА", "°C", Ui.RED, true);
         dpfTout = ui.metric("ВЫХОД ФИЛЬТРА", "°C", Ui.ORANGE, false);
-        c.addView(ui.pair(dpfTin.view, dpfTout.view), ui.matchTop(10));
-        dpfSoot = ui.metric("ЗАСОРЁННОСТЬ", "%", Ui.YELLOW, true);
+        c.addView(ui.pair(dpfTin.view, dpfTout.view), ui.matchTop(12));
+        dpfSoot = ui.metric("САЖА", last != null && !Double.isNaN(last.sootG) ? "г" : "%", Ui.YELLOW, true);
         dpfDp = ui.metric("ПЕРЕПАД ДАВЛЕНИЯ", "кПа", Ui.PURPLE, false);
         c.addView(ui.pair(dpfSoot.view, dpfDp.view));
-        dpfKm = ui.metric("ПОСЛЕ ПРОШЛОГО ВЫЖИГА", "км", Ui.CYAN, false);
-        dpfRpm = ui.metric("ОБОРОТЫ", "об/мин", Ui.GREEN, false);
-        c.addView(ui.pair(dpfKm.view, dpfRpm.view));
+        dpfKm = ui.metric("ПОСЛЕ ВЫЖИГА", "км", Ui.CYAN, false);
+        dpfOil = ui.metric(last != null && Double.isNaN(last.oil) && !Double.isNaN(last.ash) ? "ЗОЛА В ФИЛЬТРЕ" : "ИЗНОС МАСЛА",
+                last != null && Double.isNaN(last.oil) && !Double.isNaN(last.ash) ? "" : "%", Ui.GREEN, false);
+        c.addView(ui.pair(dpfKm.view, dpfOil.view));
         for (DpfMonitor.Sample x : have) {
-            if (!Double.isNaN(x.tIn)) dpfTin.spark.add(x.tIn);
-            if (!Double.isNaN(x.soot)) dpfSoot.spark.add(x.soot);
+            if (!Double.isNaN(x.hotT())) dpfTin.spark.add(x.hotT());
+            double so = !Double.isNaN(x.sootG) ? x.sootG : x.soot;
+            if (!Double.isNaN(so)) dpfSoot.spark.add(so);
         }
         dpfShow(last);
-        c.addView(ui.button(dpfRunning ? "■  Остановить слежение" : "▶  Следить", dpfRunning ? Ui.ORANGE : Ui.GREEN, true, () -> {
+
+        // ---- слежение ----
+        c.addView(ui.button(dpfRunning ? "■  Остановить слежение" : "🔔  Следить за выжигом", dpfRunning ? Ui.ORANGE : Ui.GREEN, true, () -> {
             if (dpfRunning) {
                 dpfRunning = false;
                 return;
@@ -4309,110 +4325,305 @@ public class MainActivity extends Activity {
                 dpfSamples.clear();
             }
             dpfNote = "";
-            dpfLastEvent = "";
             dpfRunning = true;
             liveRunning = false;
             coldRunning = false;
             refresh();
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             final int s2 = screen;
-            worker.submit(() -> dpfLoop(s2));
-        }), ui.matchTop(10));
+            final boolean fiat = DieselCheck.isFiat(carMake(), lastVin);
+            final String hk = DpfHistory.key(car(), demoMode);
+            worker.submit(() -> dpfLoop(s2, fiat, hk));
+        }), ui.matchTop(4));
+        TextView mh = ui.text(dpfRunning ? "Опрос раз в 2 с. Начало и конец выжига — уведомлением со звуком. Экран не гаснет."
+                : "Как в VAG DPF: приложение опрашивает фильтр и сообщает, когда выжиг начался и когда закончился — можно ехать с навигатором.",
+                11.5f, Ui.TEXT2, false);
+        mh.setPadding(ui.dp(4), ui.dp(6), 0, 0);
+        c.addView(mh);
         if (dpfRunning) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (last != null) {
-            c.addView(ui.label("Счётчики блока"));
-            LinearLayout k = ui.card();
-            k.addView(ui.kv("Выжигов завершено, всего", DpfMonitor.f(last.done, "%.0f"), Ui.TEXT));
-            k.addView(ui.kv("Выжигов прервано", DpfMonitor.f(last.interrupted, "%.0f"), Ui.TEXT));
-            k.addView(ui.kv("Пробег между выжигами (среднее 5 последних)", DpfMonitor.f(last.avgKm, "%.0f") + " км", Ui.TEXT));
-            k.addView(ui.kv("Износ масла", DpfMonitor.f(last.oil, "%.0f") + " %", Ui.TEXT));
-            k.addView(ui.kv("Охлаждающая", DpfMonitor.f(last.cool, "%.0f") + " °C", Ui.TEXT));
-            c.addView(k);
+
+        // ---- график слежения ----
+        if (have.size() >= 2) {
+            c.addView(ui.label("График слежения"));
+            dpfChart = new LineChart(this, dpfSeries(have), new int[]{Ui.RED, Ui.ORANGE}, new String[]{"вход", "выход"})
+                    .span(have.get(have.size() - 1).ms / 1000.0).format("%.0f").threshold(DpfMonitor.REGEN_C, Ui.YELLOW, "500 °C — выжиг");
+            double[][] tser = dpfSeries(have);
+            c.addView(chartCard("Температура фильтра, °C", dpfChart, tser, "● красный — вход · ● оранжевый — выход · пунктир — порог выжига", "%.0f"));
+        } else {
+            dpfChart = null;
         }
-        TextView src = ui.text("Показатели — заводские Fiat Marelli (OBDb FIAT-Panda, CC BY-SA 4.0). «Идёт выжиг» — температура на входе фильтра от "
-                + "500 °C: активный выжиг держит 550–650 °C (FAQ приложения VAG DPF, applagapp.com); у Doblò 17.12 во время выжига на холостом — "
-                + "628–636 °C. Конец выжига — счётчик завершённых или прерванных выжигов вырос, либо температура 30 с ниже 500 °C. "
-                + "Если телефон уберёт приложение из памяти, слежение остановится.", 11.5f, Ui.TEXT2, false);
+
+        // ---- итог по показателям ----
+        if (last != null && !last.empty()) {
+            List<DieselCheck.Finding> fs = DieselCheck.analyze(last.all, dieselKm());
+            if (!fs.isEmpty()) {
+                c.addView(ui.label("Выводы"));
+                LinearLayout sum = ui.card();
+                dieselFindings(sum, fs);
+                if (last.canTell() && last.regen()) {
+                    TextView w = ui.text("Сейчас идёт выжиг: засорённость падает на глазах — оценивать её лучше после выжига.", 12f, Ui.TEXT2, false);
+                    w.setPadding(0, ui.dp(6), 0, 0);
+                    sum.addView(w);
+                }
+                c.addView(sum);
+            }
+        }
+
+        // ---- история выжигов ----
+        c.addView(ui.label("История выжигов"));
+        List<DpfHistory.Event> hist = DpfHistory.load(this, DpfHistory.key(car(), demoMode));
+        LinearLayout hc = ui.card();
+        if (hist.isEmpty()) {
+            hc.addView(ui.text("Пока пусто. Включите «Следить за выжигом» в поездке — приложение запишет каждый выжиг: когда начался, "
+                    + "сколько шёл, закончился или прервался.", 13f, Ui.TEXT2, false));
+        } else {
+            int fin = 0, cut = 0;
+            long dur = 0;
+            for (DpfHistory.Event e : hist) {
+                if ("FINISHED".equals(e.end)) fin++;
+                if ("INTERRUPTED".equals(e.end) || "CUT".equals(e.end)) cut++;
+                dur += e.durMs;
+            }
+            LinearLayout st = ui.hbox();
+            st.addView(statCell(String.valueOf(hist.size()), "записано", Ui.TEXT), Ui.weight(1));
+            st.addView(statCell(String.valueOf(fin), "завершено", Ui.GREEN), Ui.weight(1));
+            st.addView(statCell(String.valueOf(cut), "прервано", cut > 0 ? Ui.ORANGE : Ui.TEXT2), Ui.weight(1));
+            st.addView(statCell(LineChart.clock(dur / 1000.0 / hist.size()), "в среднем", Ui.CYAN), Ui.weight(1));
+            hc.addView(st);
+            hc.addView(ui.divider());
+            java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("dd.MM HH:mm", Locale.ROOT);
+            for (int i = hist.size() - 1; i >= Math.max(0, hist.size() - 12); i--) {
+                DpfHistory.Event e = hist.get(i);
+                int col = "FINISHED".equals(e.end) ? Ui.GREEN : "STOPPED".equals(e.end) ? Ui.YELLOW : Ui.ORANGE;
+                String what = "FINISHED".equals(e.end) ? "завершён" : "INTERRUPTED".equals(e.end) ? "прерван" : "STOPPED".equals(e.end) ? "остыл" : "слежение остановлено";
+                StringBuilder sub = new StringBuilder(LineChart.clock(e.durMs / 1000.0) + " · " + what);
+                if (!Double.isNaN(e.maxT)) sub.append(" · до ").append(DpfMonitor.f(e.maxT, "%.0f")).append(" °C");
+                if (!Double.isNaN(e.kmBefore)) sub.append(" · через ").append(DpfMonitor.f(e.kmBefore, "%.0f")).append(" км");
+                LinearLayout row = ui.hbox();
+                row.setPadding(0, ui.dp(6), 0, ui.dp(6));
+                row.addView(ui.text("●", 12f, col, false));
+                LinearLayout rt = ui.vbox();
+                rt.setPadding(ui.dp(10), 0, 0, 0);
+                rt.addView(ui.text(df.format(new java.util.Date(e.start)), 14f, Ui.TEXT, true));
+                rt.addView(ui.text(sub.toString(), 12f, Ui.TEXT2, false));
+                row.addView(rt, Ui.weight(1));
+                hc.addView(row);
+            }
+        }
+        c.addView(hc);
+
+        // ---- счётчики блока ----
+        if (last != null && !last.empty()) {
+            LinearLayout k = ui.card();
+            addKv(k, "Выжигов завершено, всего", last.done, "%.0f", "");
+            addKv(k, "Выжигов прервано", last.interrupted, "%.0f", "");
+            addKv(k, "Пробег между выжигами (среднее последних)", last.avgKm, "%.0f", " км");
+            ModelData.Value odo = last.all.get("FIAT_ODO");
+            if (odo != null && !Double.isNaN(last.done) && last.done > 0) {
+                addKv(k, "За всю жизнь — выжиг в среднем каждые", odo.num / last.done, "%.0f", " км");
+                addKv(k, "Пробег в блоке двигателя", odo.num, "%.0f", " км");
+            }
+            ModelData.Value avgT = last.all.get("PF_REGEN_AVGT");
+            if (avgT != null) k.addView(ui.kv("Время между выжигами (среднее)", avgT.text, Ui.TEXT));
+            addKv(k, "Охлаждающая", last.cool, "%.0f", " °C");
+            if (k.getChildCount() > 0) {
+                c.addView(ui.label("Счётчики блока двигателя"));
+                c.addView(k);
+            }
+        }
+
+        // ---- ошибки фильтра ----
+        c.addView(ui.label("Ошибки сажевого фильтра"));
+        LinearLayout ec = ui.card();
+        if (dtcStored == null) {
+            ec.addView(ui.text("Ошибки ещё не читались.", 13f, Ui.TEXT2, false));
+            ec.addView(ui.button("⚠️  Прочитать ошибки", Ui.PRIMARY, false, () -> go(this::dtcScreen)), ui.matchTop(10));
+        } else {
+            List<String> all = new ArrayList<>(dtcStored);
+            all.addAll(dtcPending);
+            all.addAll(dtcPermanent);
+            int n = 0;
+            for (String code : all) {
+                if (!DpfMonitor.dpfCode(code)) continue;
+                n++;
+                ec.addView(ui.kv(code, DtcDatabase.describe(code, carMake()), Ui.ORANGE));
+            }
+            if (n == 0) ec.addView(ui.text("✓ Среди прочитанных ошибок (" + HistoryStore.date(dtcTime) + ") — ни одной про сажевый фильтр и температуру выхлопа.", 13f, Ui.GREEN, false));
+        }
+        c.addView(ec);
+
+        // ---- все показатели ----
+        if (last != null && !last.empty()) {
+            c.addView(ui.label("Все показатели фильтра · " + last.all.size()));
+            LinearLayout al = ui.card();
+            for (ModelData.Value v : last.all.values()) al.addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
+            c.addView(al);
+        }
+
+        // ---- пояснения ----
+        c.addView(ui.label("Что важно знать"));
+        LinearLayout ex = ui.card();
+        ex.addView(ui.steps(
+                "Сажевый фильтр ловит сажу из выхлопа. Когда набирается много — блок сам «выжигает» её: поднимает температуру до 550–650 °C.",
+                "Для выжига блок добавляет топливо (поздний впрыск). Так и должно быть — это не признак, что форсунка льёт.",
+                "Часть этого топлива попадает в масло, поэтому у дизелей с фильтром масло темнеет и его уровень может немного расти.",
+                "Выжиг идёт 10–20 минут. Не глушите мотор, лучше ехать ровно, 2000+ об/мин. Заглушили — выжиг прерван и начнётся снова.",
+                "Тревожно: выжиги стали заметно чаще, чем обычно у этой машины, много прерванных подряд, ошибки фильтра, горит лампа фильтра."));
+        c.addView(ex);
+        TextView src = ui.text("Показатели: общие PID дизеля SAE J1979 (8B — выжиг идёт, 7C — температуры, 7A — перепад), заводские Fiat Marelli "
+                + "(OBDb FIAT-Panda) и показатели модели из базы OBDb (CC BY-SA 4.0). «Выжиг идёт» без PID 8B — по температуре на входе фильтра от "
+                + "500 °C: активный выжиг держит 550–650 °C (FAQ приложения VAG DPF, applagapp.com); у Doblò 17.12 на холостом — 628–636 °C.",
+                11f, Ui.TEXT2, false);
         src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(src);
     }
 
-    /** 3.15: показать замер (главный поток). */
+    private void addKv(LinearLayout card, String k, double v, String fmt, String unit) {
+        if (!Double.isNaN(v)) card.addView(ui.kv(k, String.format(Locale.ROOT, fmt, v) + unit, Ui.TEXT));
+    }
+
+    /** Цифра и подпись под ней (строка сводки). */
+    private View statCell(String value, String caption, int color) {
+        LinearLayout v = ui.vbox();
+        v.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView t = ui.text(value, 20f, color, true);
+        t.setGravity(Gravity.CENTER);
+        v.addView(t);
+        TextView cp = ui.text(caption, 11f, Ui.TEXT2, false);
+        cp.setGravity(Gravity.CENTER);
+        v.addView(cp);
+        return v;
+    }
+
+    /** Ряды графика слежения: температура на входе (или выхлоп) и на выходе. */
+    private static double[][] dpfSeries(List<DpfMonitor.Sample> l) {
+        int n = l.size(), from = Math.max(0, n - 1800);
+        double[] a = new double[n - from], b = new double[n - from];
+        for (int i = from; i < n; i++) {
+            a[i - from] = l.get(i).hotT();
+            b[i - from] = l.get(i).tOut;
+        }
+        return new double[][]{a, b};
+    }
+
+    /** 3.16: показать замер (главный поток). */
     private void dpfShow(DpfMonitor.Sample x) {
         if (dpfStatusView == null) return;
-        boolean active = dpfTracker.active && dpfRunning;
+        boolean active = dpfRunning ? dpfTracker.active : x != null && x.canTell() && x.regen();
         String status, sub;
         int col;
         if (x == null) {
-            status = dpfRunning ? "Подключаюсь к блоку…" : "Слежение не идёт";
+            status = dpfRunning ? "Подключаюсь к блоку…" : "Нет данных";
             sub = dpfNote;
             col = Ui.TEXT;
+        } else if (!x.canTell()) {
+            status = "Не видно, идёт ли выжиг";
+            sub = "Машина не отдаёт ни признак выжига, ни температуру фильтра. Остальное — ниже.";
+            col = Ui.TEXT2;
         } else if (active) {
             status = "🔥 Идёт выжиг";
-            sub = "Не глушите мотор. Идёт " + clock(x.ms - dpfTracker.startMs) + (dpfLastEvent.isEmpty() ? "" : " · " + dpfLastEvent);
+            sub = "Не глушите мотор" + (dpfRunning ? " · идёт " + LineChart.clock((x.ms - dpfTracker.startMs) / 1000.0) : "")
+                    + (x.hasFlag() ? " · так сообщает блок" : " · фильтр " + DpfMonitor.f(x.hotT(), "%.0f") + " °C");
             col = Ui.RED;
         } else {
-            status = "Выжиг не идёт";
-            sub = (dpfLastEvent.isEmpty() ? "" : dpfLastEvent + " · ") + (dpfRunning ? "слежу" : dpfNote);
+            status = "✓ Выжиг не идёт";
+            sub = !Double.isNaN(x.kmSince) ? "Последний выжиг " + DpfMonitor.f(x.kmSince, "%.0f") + " км назад"
+                    + (!Double.isNaN(x.avgKm) ? " · обычно каждые " + DpfMonitor.f(x.avgKm, "%.0f") + " км" : "")
+                    : "Фильтр " + DpfMonitor.f(x.hotT(), "%.0f") + " °C";
             col = Ui.GREEN;
         }
+        if (!dpfLastEvent.isEmpty()) sub = sub + "\n" + dpfLastEvent;
+        if (!dpfRunning && !dpfNote.isEmpty() && x != null) sub = sub + "\n" + dpfNote;
         dpfStatusView.setText(status);
         dpfStatusView.setTextColor(col);
         dpfStatusSub.setText(sub);
-        dpfTimeView.setText(x == null ? "" : clock(x.ms));
+        dpfTimeView.setText(dpfRunning ? "● слежение · " + (x == null ? "0:00" : LineChart.clock(x.ms / 1000.0)) : "разовое чтение");
+        dpfTimeView.setTextColor(dpfRunning ? Ui.RED : Ui.TEXT2);
         if (x == null) return;
-        double p = x.progress;
-        dpfProgMeter.set(Double.isNaN(p) ? 0 : p / 100, active ? Ui.RED : Ui.SURFACE2);
-        dpfTin.set(DpfMonitor.f(x.tIn, "%.0f"), x.hot() ? "выше 500 — выжиг" : "");
-        dpfTout.set(DpfMonitor.f(x.tOut, "%.0f"), "выжиг выполнен " + DpfMonitor.f(p, "%.0f") + " %");
-        dpfSoot.set(DpfMonitor.f(x.soot, "%.0f"), "оценка блока");
+        // кольцо: сажа в % (Fiat, стандарт) или км после выжига из обычного
+        if (!Double.isNaN(x.soot)) {
+            dpfRing.set(x.soot / 100, x.soot >= 80 ? Ui.ORANGE : Ui.YELLOW, DpfMonitor.f(x.soot, "%.0f") + "%", "сажа");
+        } else if (!Double.isNaN(x.sootG)) {
+            dpfRing.set(Double.NaN, Ui.YELLOW, DpfMonitor.f(x.sootG, "%.1f"), "г сажи");
+        } else if (!Double.isNaN(x.kmSince) && !Double.isNaN(x.avgKm) && x.avgKm > 0) {
+            dpfRing.set(x.kmSince / x.avgKm, Ui.CYAN, DpfMonitor.f(x.kmSince, "%.0f"), "км из ~" + DpfMonitor.f(x.avgKm, "%.0f"));
+        } else {
+            dpfRing.set(Double.NaN, Ui.TEXT2, active ? "🔥" : "—", active ? "выжиг" : "");
+        }
+        boolean hasProg = !Double.isNaN(x.progress);
+        dpfProgRow.setVisibility(hasProg ? View.VISIBLE : View.GONE);
+        if (hasProg) {
+            dpfProgText.setText(DpfMonitor.f(x.progress, "%.0f") + " %");
+            dpfProgMeter.set(x.progress / 100, active ? Ui.RED : Ui.TEXT2);
+        }
+        dpfTin.set(DpfMonitor.f(x.hotT(), "%.0f"), Double.isNaN(x.tIn) && !Double.isNaN(x.egt) ? "выхлоп перед фильтром" : x.hot() ? "выше 500 — выжиг" : "выжиг — от 500");
+        dpfTout.set(DpfMonitor.f(x.tOut, "%.0f"), null);
+        if (!Double.isNaN(x.sootG)) dpfSoot.set(DpfMonitor.f(x.sootG, "%.1f"), "масса сажи");
+        else dpfSoot.set(DpfMonitor.f(x.soot, "%.0f"), Double.isNaN(x.soot) ? "" : x.sootUnit.equals("%") ? "засорённость (оценка блока)" : "до порога выжига");
         dpfDp.set(DpfMonitor.f(x.dp, "%.1f"), null);
         dpfKm.set(DpfMonitor.f(x.kmSince, "%.0f"), Double.isNaN(x.avgKm) ? "" : "обычно " + DpfMonitor.f(x.avgKm, "%.0f") + " км");
-        dpfRpm.set(DpfMonitor.f(x.rpm, "%.0f"), Double.isNaN(x.cool) ? "" : "ОЖ " + DpfMonitor.f(x.cool, "%.0f") + " °C");
+        if (!Double.isNaN(x.oil)) dpfOil.set(DpfMonitor.f(x.oil, "%.0f"), x.oil >= 80 ? "скоро менять масло" : "по расчёту блока");
+        else dpfOil.set(DpfMonitor.f(x.ash, "%.1f"), Double.isNaN(x.ash) ? "" : "зола (не выжигается)");
+        if (dpfChart != null && dpfRunning) {
+            List<DpfMonitor.Sample> copy;
+            synchronized (dpfSamples) {
+                copy = new ArrayList<>(dpfSamples);
+            }
+            if (copy.size() >= 2) dpfChart.span(copy.get(copy.size() - 1).ms / 1000.0).setData(dpfSeries(copy));
+        }
     }
 
-    /** 3.15: цикл слежения за сажевым фильтром (в фоне). */
-    private void dpfLoop(int s) {
+    /** 3.16: цикл слежения за сажевым фильтром (в фоне). */
+    private void dpfLoop(int s, boolean fiat, String histKey) {
         long t0 = System.currentTimeMillis();
         int emptyRow = 0;
         String why = "Остановлено.";
         synchronized (dpfTracker) {
-            dpfTracker.active = false;
-            dpfTracker.coldRow = 0;
+            dpfTracker.reset();
         }
+        dpfLastEvent = "";
         AppLog.log("Сажевый фильтр: слежение начато");
+        Set<String> only = null;
         try {
+            List<DpfMonitor.Source> src = DpfMonitor.sources(fiat, model());
             while (dpfRunning && screen == s) {
                 long tick = System.currentTimeMillis();
-                DpfMonitor.Sample x = DpfMonitor.read(obd, tick - t0);
+                DpfMonitor.Sample x = DpfMonitor.read(obd, src, tick - t0, only);
                 if (x.empty()) {
                     if (++emptyRow >= 3) {
-                        why = "Блок двигателя не отдал показатели сажевого фильтра Fiat (3 раза подряд). Слежение остановлено.";
+                        why = "Блок двигателя не отдал показатели сажевого фильтра (3 раза подряд). Слежение остановлено.";
                         break;
                     }
                 } else {
                     emptyRow = 0;
+                    if (only == null) {
+                        only = new HashSet<>(x.all.keySet());   // дальше спрашиваем только то, что машина отдаёт — опрос быстрее
+                        AppLog.log("Сажевый фильтр: машина отдаёт " + only.size() + " показателей");
+                    }
                     synchronized (dpfSamples) {
                         dpfSamples.add(x);
                         if (dpfSamples.size() > 20000) dpfSamples.remove(0);
                     }
                     AppLog.log("Сажевый фильтр: " + DpfMonitor.line(x));
                     DpfMonitor.Event ev;
+                    DpfHistory.Event he = null;
                     synchronized (dpfTracker) {
                         ev = dpfTracker.feed(x);
+                        if (ev != DpfMonitor.Event.NONE && ev != DpfMonitor.Event.STARTED) he = histEvent(x, ev.name());
                     }
+                    if (he != null) DpfHistory.add(this, histKey, he);
                     String msg = null, title = null;
                     switch (ev) {
                         case STARTED: title = "🔥 Начался выжиг сажевого фильтра"; msg = "Не глушите мотор, по возможности езжайте 15–20 минут без остановок."; break;
-                        case FINISHED: title = "✅ Выжиг сажевого фильтра завершён"; msg = "Блок записал завершённый выжиг. Мотор можно глушить."; break;
+                        case FINISHED: title = "✅ Выжиг сажевого фильтра завершён"; msg = "Выжиг закончился. Мотор можно глушить."; break;
                         case INTERRUPTED: title = "⚠️ Выжиг прерван"; msg = "Блок записал прерванный выжиг — он начнётся снова в следующей поездке."; break;
-                        case STOPPED: title = "Выжиг остановился"; msg = "Температура фильтра 30 с ниже 500 °C. Блок ещё не записал выжиг завершённым — он может продолжиться."; break;
+                        case STOPPED: title = "Выжиг остановился"; msg = "Температура фильтра 30 с ниже 500 °C. Блок не сообщил, что выжиг завершён — он может продолжиться."; break;
                         default: break;
                     }
                     if (title != null) {
-                        AppLog.log("Сажевый фильтр: " + title + " (вход " + DpfMonitor.f(x.tIn, "%.0f") + " °C, выполнено " + DpfMonitor.f(x.progress, "%.0f") + " %)");
+                        AppLog.log("Сажевый фильтр: " + title + " (" + DpfMonitor.line(x) + ")");
                         final String t = title, m = msg;
-                        dpfLastEvent = title.replaceFirst("^\\S+ ", "") + " в " + new java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(new java.util.Date());
+                        dpfLastEvent = title + " · " + new java.text.SimpleDateFormat("HH:mm", Locale.ROOT).format(new java.util.Date());
                         ui(() -> {
                             notifyDpf(t, m);
                             vibrate();
@@ -4420,9 +4631,11 @@ public class MainActivity extends Activity {
                     }
                     ui(() -> {
                         if (screen != s) return;
-                        if (dpfTin != null && !Double.isNaN(x.tIn)) dpfTin.spark.add(x.tIn);
-                        if (dpfSoot != null && !Double.isNaN(x.soot)) dpfSoot.spark.add(x.soot);
-                        dpfShow(x);
+                        if (dpfTin != null && !Double.isNaN(x.hotT())) dpfTin.spark.add(x.hotT());
+                        double so = !Double.isNaN(x.sootG) ? x.sootG : x.soot;
+                        if (dpfSoot != null && !Double.isNaN(so)) dpfSoot.spark.add(so);
+                        if (dpfChart == null && dpfSamples.size() == 2) refresh();   // появился график
+                        else dpfShow(x);
                     });
                 }
                 long sl = DpfMonitor.PERIOD_MS - (System.currentTimeMillis() - tick);
@@ -4437,11 +4650,23 @@ public class MainActivity extends Activity {
         } finally {
             ModelData.release(obd, "Сажевый фильтр");
             boolean wasActive;
+            DpfHistory.Event he = null;
             synchronized (dpfTracker) {
                 wasActive = dpfTracker.active;
-                dpfTracker.active = false;
+                if (wasActive) {
+                    List<DpfMonitor.Sample> copy;
+                    synchronized (dpfSamples) {
+                        copy = new ArrayList<>(dpfSamples);
+                    }
+                    if (!copy.isEmpty()) he = histEvent(copy.get(copy.size() - 1), "CUT");
+                }
+                dpfTracker.reset();
             }
+            if (he != null) DpfHistory.add(this, histKey, he);
             dpfRunning = false;
+            synchronized (dpfSamples) {
+                if (!dpfSamples.isEmpty()) dpfSnap = dpfSamples.get(dpfSamples.size() - 1);
+            }
             AppLog.log("Сажевый фильтр: конец — " + why);
             final String w = why + (wasActive ? " В этот момент шёл выжиг." : "");
             ui(() -> {
@@ -4451,6 +4676,20 @@ public class MainActivity extends Activity {
                 if (screen == s) refresh();
             });
         }
+    }
+
+    /** Запись в историю по концу выжига (под замком dpfTracker). */
+    private DpfHistory.Event histEvent(DpfMonitor.Sample x, String end) {
+        DpfHistory.Event e = new DpfHistory.Event();
+        e.start = System.currentTimeMillis() - (x.ms - dpfTracker.startMs);
+        e.durMs = x.ms - dpfTracker.startMs;
+        e.end = end;
+        e.kmBefore = dpfTracker.kmAtStart;
+        e.maxT = dpfTracker.maxT;
+        e.sootStart = dpfTracker.sootAtStart;
+        e.sootEnd = !Double.isNaN(x.sootG) ? x.sootG : x.soot;
+        e.sootUnit = !Double.isNaN(x.sootG) ? "г" : "%";
+        return e;
     }
 
     /** 3.15: разрешение на уведомления (Android 13+) — для сообщений о выжиге. */

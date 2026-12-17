@@ -33,4 +33,52 @@ public class DpfMonitorTest {
         for (int i = 1; i <= DpfMonitor.END_SAMPLES; i++) last = t.feed(s(4000 + i * 2000L, 300, 811, 6));
         assertEquals(DpfMonitor.Event.STOPPED, last);
     }
+
+    private static ModelData.Value v(String id, String name, String unit, double num) {
+        ModelData.Sig s = new ModelData.Sig();
+        s.id = id;
+        s.name = name;
+        s.unit = unit;
+        s.path = "Engine";
+        s.metric = "";
+        return new ModelData.Value(s, num, String.valueOf(num));
+    }
+
+    @Test
+    public void vagNamesByRole() {
+        // названия показателей VAG из OBDb (Volkswagen.json / Volkswagen-Passat.json)
+        DpfMonitor.Sample x = new DpfMonitor.Sample();
+        DpfMonitor.put(x, v("PASSAT_PQ35_DPF_IN_T", "Diesel particulate filter inlet temperature", "celsius", 612));
+        DpfMonitor.put(x, v("PASSAT_PQ35_DPF_OUT_T", "Diesel particulate filter outlet temperature", "celsius", 540));
+        DpfMonitor.put(x, v("PASSAT_MQB_DPF_SOOT_MASS_MEASURED", "Diesel particulate filter soot mass measured", "grams", 18.5));
+        DpfMonitor.put(x, v("PASSAT_PQ35_DIST_LAST_REGEN", "Distance since last regeneration", "kilometers", 312));
+        DpfMonitor.put(x, v("PASSAT_MQB_DPF_OIL_ASH_MASS", "Diesel particulate filter oil ash mass", "grams", 21));
+        assertEquals(612, x.tIn, 0);
+        assertEquals(540, x.tOut, 0);
+        assertEquals(18.5, x.sootG, 0);
+        assertEquals(312, x.kmSince, 0);
+        assertEquals(21, x.ash, 0);
+        assertEquals(true, x.hot());
+    }
+
+    @Test
+    public void standardRegenFlag() {
+        DpfMonitor.Sample x = new DpfMonitor.Sample();
+        DpfMonitor.put(x, v("PF_REGEN_STAT", "Выжиг сажи идёт сейчас", "noyes", 1));
+        DpfMonitor.Tracker t = new DpfMonitor.Tracker();
+        assertEquals(DpfMonitor.Event.STARTED, t.feed(x));
+        DpfMonitor.Sample y = new DpfMonitor.Sample();
+        DpfMonitor.put(y, v("PF_REGEN_STAT", "Выжиг сажи идёт сейчас", "noyes", 0));
+        assertEquals(DpfMonitor.Event.NONE, t.feed(y));
+        assertEquals(DpfMonitor.Event.FINISHED, t.feed(y));
+    }
+
+    @Test
+    public void dpfCodes() {
+        assertEquals(true, DpfMonitor.dpfCode("P2002"));
+        assertEquals(true, DpfMonitor.dpfCode("P2463"));
+        assertEquals(true, DpfMonitor.dpfCode("P2458"));
+        assertEquals(false, DpfMonitor.dpfCode("P0806"));
+        assertEquals(false, DpfMonitor.dpfCode("P0420"));
+    }
 }
