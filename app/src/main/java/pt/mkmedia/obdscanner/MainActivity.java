@@ -3147,7 +3147,8 @@ public class MainActivity extends Activity {
             List<ModelData.Value> l = condition.get(t[0]);
             if (l == null || l.isEmpty()) continue;
             any = true;
-            c.addView(ui.label(t[1] + "  " + t[2]));
+            TextView lbl = ui.label(t[1] + "  " + t[2]);
+            c.addView(lbl);
             LinearLayout card = ui.card();
             // 3.17.3 (снимок экрана из сборки: «Transmission fluid temperature, variant 10/11/14/21/9/12» — шесть одинаковых строк):
             // варианты одного показателя с тем же значением — одной строкой
@@ -3161,6 +3162,7 @@ public class MainActivity extends Activity {
                 card.addView(ui.kv(base, v.text, Ui.TEXT));
             }
             if (hidden > 0) card.addView(ui.text("… и ещё " + hidden + " — полностью в «Данные модели»", 12f, Ui.TEXT2, false));
+            lbl.setText((t[1] + "  " + t[2] + " · " + seen.size()).toUpperCase());
             c.addView(card);
         }
         if (!any) {
