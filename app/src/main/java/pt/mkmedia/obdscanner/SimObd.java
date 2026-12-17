@@ -145,7 +145,7 @@ final class SimObd extends ObdConnection {
             case "222001": return "622001" + hex(0x18, 0x08, 0xD3);         // 157 512,3 км
             case "2218E4": return "6218E4" + hex(2621 >> 8, 2621);          // засорённость ~40 %
             case "223807": return "623807" + hex(0, 1205 >> 8, 1205);      // 120,5 км после выжига
-            case "223809": return "623809" + hex(0, 45);                    // 450 км между выжигами
+            case "223809": return "623809" + hex(1, 194);                   // 450 км между выжигами
             case "2218A4": return "6218A4" + hex(0, 120);
             case "223912": return "623912" + hex(0, 115);
             case "2218A5": return "6218A5" + hex(5);
