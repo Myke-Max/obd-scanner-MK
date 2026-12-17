@@ -356,7 +356,24 @@ public class MainActivity extends Activity {
         }
         c.addView(conn, ui.matchTop(12));
 
+        // 3.16: сводка состояния — ошибки, напряжение, готовность, сажевый фильтр; нажатие открывает раздел
         if (connected) {
+            LinearLayout sum = ui.card();
+            LinearLayout sr = ui.hbox();
+            int nErr = dtcStored == null ? -1 : dtcStored.size() + dtcPending.size() + dtcPermanent.size();
+            sr.addView(homeCell(nErr < 0 ? "—" : nErr == 0 ? "✓" : String.valueOf(nErr), "ошибки",
+                    nErr < 0 ? Ui.TEXT2 : nErr == 0 ? Ui.GREEN : Ui.RED, () -> { if (needConnection()) go(this::dtcScreen); }), Ui.weight(1));
+            sr.addView(homeCell(voltage.isEmpty() ? "—" : voltage.replace("V", "").trim(), "вольт", voltage.isEmpty() ? Ui.TEXT2 : voltageColor(),
+                    () -> { if (needConnection()) go(this::batteryScreen); }), Ui.weight(1));
+            sr.addView(homeCell(readiness == null ? "—" : (readiness.supported - readiness.notReady) + "/" + readiness.supported, "готовность",
+                    readiness == null ? Ui.TEXT2 : readiness.notReady == 0 ? Ui.GREEN : Ui.ORANGE, () -> { if (needConnection()) go(this::readinessScreen); }), Ui.weight(1));
+            DpfMonitor.Sample ds = dpfSnap;
+            if (ds != null && ds.canTell() || dpfRunning) {
+                boolean act = dpfRunning ? dpfTracker.active : ds.regen();
+                sr.addView(homeCell(act ? "🔥" : "✓", act ? "выжиг" : "фильтр", act ? Ui.RED : Ui.GREEN, () -> go(this::dpfScreen)), Ui.weight(1));
+            }
+            sum.addView(sr);
+            c.addView(sum, ui.matchTop(12));
             c.addView(ui.button("🩺  Полная проверка машины", Ui.GREEN, true, () -> go(this::fullCheckScreen)), ui.matchTop(12));
             TextView fh = ui.text("Ошибки, все блоки, пробег и скрутка, состояние узлов и батареи — по шагам, с итогом и отчётом.", 12f, Ui.TEXT2, false);
             fh.setPadding(ui.dp(4), ui.dp(6), 0, 0);
@@ -426,6 +443,23 @@ public class MainActivity extends Activity {
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, ui.dp(10), 0, 0);
         c.addView(ver);
+    }
+
+    /** 3.16: ячейка сводки на главном экране: крупное значение, подпись, нажатие. */
+    private View homeCell(String value, String caption, int color, Runnable onClick) {
+        LinearLayout v = ui.vbox();
+        v.setGravity(Gravity.CENTER_HORIZONTAL);
+        v.setPadding(0, ui.dp(4), 0, ui.dp(4));
+        v.setBackground(ui.ripple(ui.rr(0x00000000, 12)));
+        TextView t = ui.text(value, 22f, color, true);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        v.addView(t);
+        TextView cp = ui.text(caption, 11.5f, Ui.TEXT2, false);
+        cp.setGravity(Gravity.CENTER);
+        v.addView(cp);
+        v.setOnClickListener(x -> onClick.run());
+        return v;
     }
 
     private int voltageColor() {
@@ -1991,32 +2025,32 @@ public class MainActivity extends Activity {
             c.addView(ui.text("Машина не сообщила ни одного стандартного датчика или все выключены. Нажмите «Датчики».", 14f, Ui.TEXT2, false));
             return;
         }
-        Map<Integer, TextView> values = new HashMap<>();
-        Map<Integer, SparkView> sparks = new HashMap<>();
+        // 3.16 (владелец: «везде улучши интерфейс»): сетка плиток — крупное значение с единицей, шкала от мин. до макс. датчика,
+        // мини-график и «мин … макс» за сеанс
+        Map<Integer, Ui.Metric> tiles = new HashMap<>();
+        Map<Integer, MeterView> meters = new HashMap<>();
+        Map<Integer, double[]> range = new HashMap<>();
         String group = "";
+        View pending = null;
         for (int pid : pids) {
             Pids.Pid p = Pids.get(pid);
             if (!p.group.equals(group)) {
+                if (pending != null) { c.addView(ui.pair(pending, null)); pending = null; }
                 group = p.group;
                 c.addView(ui.label(group));
             }
-            LinearLayout card = ui.card();
-            LinearLayout row = ui.hbox();
-            LinearLayout left = ui.vbox();
-            left.addView(ui.text(p.name, 13f, Ui.TEXT2, false));
-            TextView v = ui.text("—", 22f, Ui.TEXT, true);
-            left.addView(v);
-            row.addView(left, Ui.weight(1));
-            SparkView sp = new SparkView(this);
-            sp.setColor(Ui.CYAN);
-            row.addView(sp, new LinearLayout.LayoutParams(ui.dp(110), ui.dp(40)));
-            card.addView(row);
-            LinearLayout.LayoutParams lp = Ui.match();
-            lp.bottomMargin = ui.dp(8);
-            c.addView(card, lp);
-            values.put(pid, v);
-            sparks.put(pid, sp);
+            Ui.Metric m = ui.metric(p.name, p.unit, Ui.CYAN, true);
+            m.label.setSingleLine(false);
+            m.label.setMaxLines(2);
+            m.label.setText(p.name);
+            MeterView mv = new MeterView(this);
+            m.view.addView(mv, 2, ui.matchTop(6));
+            tiles.put(pid, m);
+            meters.put(pid, mv);
+            if (pending == null) pending = m.view;
+            else { c.addView(ui.pair(pending, m.view)); pending = null; }
         }
+        if (pending != null) c.addView(ui.pair(pending, null));
         liveRunning = true;
         sessionAnomalies.clear();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // 3.7: слежение — экран не гаснет
@@ -2037,11 +2071,19 @@ public class MainActivity extends Activity {
                         vals.put(pid, v);
                         text.append(p.name).append(": ").append(p.format(v)).append("\n");
                         final double fv = v;
+                        double[] mm = range.computeIfAbsent(pid, k -> new double[]{fv, fv});
+                        mm[0] = Math.min(mm[0], fv);
+                        mm[1] = Math.max(mm[1], fv);
+                        final String sub = "мин " + String.format(Locale.ROOT, "%." + p.decimals + "f", mm[0]) + " · макс "
+                                + String.format(Locale.ROOT, "%." + p.decimals + "f", mm[1]);
                         onScreen(s, () -> {
-                            values.get(pid).setText(p.format(fv));
-                            values.get(pid).setTextColor(!Double.isNaN(p.danger) && fv >= p.danger ? Ui.RED
-                                    : !Double.isNaN(p.warn) && fv >= p.warn ? Ui.ORANGE : Ui.TEXT);
-                            sparks.get(pid).add(fv);
+                            Ui.Metric m = tiles.get(pid);
+                            int col = !Double.isNaN(p.danger) && fv >= p.danger ? Ui.RED : !Double.isNaN(p.warn) && fv >= p.warn ? Ui.ORANGE : Ui.CYAN;
+                            m.set(String.format(Locale.ROOT, "%." + p.decimals + "f", fv), sub);
+                            m.value.setTextColor(col == Ui.CYAN ? Ui.TEXT : col);
+                            m.spark.setColor(col);
+                            m.spark.add(fv);
+                            if (p.max > p.min) meters.get(pid).set((fv - p.min) / (p.max - p.min), col);
                         });
                     }
                     TripLog.Recorder tr = trip;
@@ -2215,7 +2257,8 @@ public class MainActivity extends Activity {
         expl.setPadding(ui.dp(4), 0, 0, ui.dp(10));
         c.addView(expl);
         if (files.isEmpty()) {
-            c.addView(ui.text("Записей пока нет.", 14f, Ui.TEXT2, false));
+            c.addView(emptyCard("🎞", "Записей пока нет", "Откройте «Живые данные» и нажмите «⏺ Записать поездку».", "📈  Живые данные",
+                    () -> { if (needConnection()) go(this::liveScreen); }));
             return;
         }
         for (java.io.File f : files) {
@@ -2255,8 +2298,17 @@ public class MainActivity extends Activity {
         for (int k = 0; k < t.names.size(); k++) {
             double[] st = t.stats(k);
             LinearLayout card = ui.card();
-            card.addView(ui.text(t.names.get(k), 13f, Ui.TEXT2, false));
-            card.addView(ui.text(st == null ? "нет значений" : String.format(Locale.ROOT, "мин %.1f · средн %.1f · макс %.1f", st[0], st[1], st[2]), 15f, Ui.TEXT, true));
+            card.addView(ui.text(t.names.get(k), 14.5f, Ui.TEXT, true));
+            if (st == null) card.addView(ui.text("нет значений", 13f, Ui.TEXT2, false));
+            else {
+                String f1 = st[2] - st[0] >= 20 ? "%.0f" : "%.1f";
+                LinearLayout sr = ui.hbox();
+                sr.setPadding(0, ui.dp(8), 0, 0);
+                sr.addView(statCell(String.format(Locale.ROOT, f1, st[0]), "мин", Ui.CYAN), Ui.weight(1));
+                sr.addView(statCell(String.format(Locale.ROOT, f1, st[1]), "среднее", Ui.TEXT), Ui.weight(1));
+                sr.addView(statCell(String.format(Locale.ROOT, f1, st[2]), "макс", Ui.ORANGE), Ui.weight(1));
+                card.addView(sr);
+            }
             if (st != null) {
                 LineChart ch = new LineChart(this, t.column(k), TRIP_COLORS[k % TRIP_COLORS.length]).span(t.duration()).format(st[2] - st[0] >= 20 ? "%.0f" : "%.1f");
                 LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(-1, ui.dp(150));
@@ -2489,14 +2541,40 @@ public class MainActivity extends Activity {
             c.addView(ui.text("Машина не ответила на запрос готовности.", 14f, Ui.TEXT2, false));
             return;
         }
+        // 3.16: кольцо «готово N из M» и список систем с отметками
+        int ready = readiness.supported - readiness.notReady;
+        LinearLayout hero = ui.card();
+        LinearLayout hr = ui.hbox();
+        RingView ring = new RingView(this, 96);
+        int rc = readiness.notReady == 0 ? Ui.GREEN : readiness.notReady >= 2 ? Ui.ORANGE : Ui.YELLOW;
+        ring.set(readiness.supported == 0 ? Double.NaN : ready / (double) readiness.supported, rc, ready + "/" + readiness.supported, "готовы");
+        hr.addView(ring);
+        LinearLayout ht = ui.vbox();
+        ht.setPadding(ui.dp(14), 0, 0, 0);
+        ht.addView(ui.text(readiness.notReady == 0 ? "Все самопроверки пройдены" : "Не готово: " + readiness.notReady, 18f, rc, true));
+        ht.addView(ui.text("Лампа Check Engine " + (milOn ? "горит" : "не горит"), 13f, milOn ? Ui.ORANGE : Ui.TEXT2, false));
+        hr.addView(ht, Ui.weight(1));
+        hero.addView(hr);
+        c.addView(hero);
+        c.addView(ui.label("Системы"));
         LinearLayout card = ui.card();
+        boolean first = true;
         for (String line : readiness.lines) {
             int i = line.lastIndexOf(": ");
             String name = i > 0 ? line.substring(0, i) : line;
             String st = i > 0 ? line.substring(i + 2) : "";
             boolean na = st.startsWith("не поддерж");
             boolean ok = st.equals("готов");
-            card.addView(ui.kv(name, na ? "—" : ok ? "✓ готов" : "✗ не готов", na ? Ui.TEXT2 : ok ? Ui.GREEN : Ui.ORANGE));
+            if (!first) card.addView(ui.divider());
+            first = false;
+            LinearLayout row = ui.hbox();
+            row.setPadding(0, ui.dp(6), 0, ui.dp(6));
+            row.addView(ui.badge(na ? "–" : ok ? "✓" : "…", na ? Ui.TEXT2 : ok ? Ui.GREEN : Ui.ORANGE, 30));
+            TextView nt = ui.text(name, 14f, na ? Ui.TEXT2 : Ui.TEXT, false);
+            nt.setPadding(ui.dp(12), 0, ui.dp(8), 0);
+            row.addView(nt, Ui.weight(1));
+            row.addView(ui.chip(na ? "нет у машины" : ok ? "готов" : "не готов", na ? Ui.TEXT2 : ok ? Ui.GREEN : Ui.ORANGE));
+            card.addView(row);
         }
         c.addView(card);
         // 3.10: пройдёт ли техосмотр
@@ -2564,9 +2642,19 @@ public class MainActivity extends Activity {
                     c.addView(h);
                 }
                 c.addView(ui.label("Состояние двигателя в тот момент"));
-                LinearLayout card = ui.card();
-                for (String[] r : rows) card.addView(ui.kv(r[0], r[1], Ui.TEXT));
-                c.addView(card);
+                View pend = null;
+                for (String[] r : rows) {
+                    int sp = r[1].lastIndexOf(' ');
+                    boolean unit = sp > 0 && !Character.isDigit(r[1].charAt(r[1].length() - 1));
+                    Ui.Metric m = ui.metric(r[0], unit ? r[1].substring(sp + 1) : "", Ui.ORANGE, false);
+                    m.label.setSingleLine(false);
+                    m.label.setMaxLines(2);
+                    m.set(unit ? r[1].substring(0, sp) : r[1], null);
+                    m.value.setTextSize(22f);
+                    if (pend == null) pend = m.view;
+                    else { c.addView(ui.pair(pend, m.view)); pend = null; }
+                }
+                if (pend != null) c.addView(ui.pair(pend, null));
             });
         });
     }
@@ -3513,10 +3601,34 @@ public class MainActivity extends Activity {
             c.addView(kc);
             c.addView(ui.label("Что и когда менять"));
             long now = System.currentTimeMillis();
+            // 3.16: у каждой позиции — полоса «сколько срока прошло» (по пробегу или времени, что ближе)
             for (ServicePlan.Item it : plan.items) {
                 int st = it.state(plan.nowKm, now);
-                c.addView(ui.listRow(st == 0 ? "!" : st == 1 ? "◔" : st == 2 ? "✓" : "○", st == 0 ? Ui.RED : st == 1 ? Ui.ORANGE : st == 2 ? Ui.GREEN : Ui.TEXT2,
-                        it.name, it.status(plan.nowKm, now) + " · каждые " + every(it), () -> editServiceItem(car, plan, it)));
+                int col = st == 0 ? Ui.RED : st == 1 ? Ui.ORANGE : st == 2 ? Ui.GREEN : Ui.TEXT2;
+                LinearLayout card = ui.card();
+                card.setBackground(ui.ripple(ui.rrStroke(Ui.SURFACE, st == 0 ? Ui.alpha(Ui.RED, 0x80) : Ui.STROKE, 16)));
+                LinearLayout top = ui.hbox();
+                top.addView(ui.badge(st == 0 ? "!" : st == 1 ? "◔" : st == 2 ? "✓" : "○", col, 34));
+                LinearLayout tx = ui.vbox();
+                tx.setPadding(ui.dp(12), 0, ui.dp(6), 0);
+                tx.addView(ui.text(it.name, 14.5f, Ui.TEXT, true));
+                tx.addView(ui.text("каждые " + every(it), 11.5f, Ui.TEXT2, false));
+                top.addView(tx, Ui.weight(1));
+                top.addView(ui.chip(st == 0 ? "просрочено" : st == 1 ? "скоро" : st == 2 ? "в порядке" : "нет данных", col));
+                card.addView(top);
+                double u = it.used(plan.nowKm, now);
+                if (!Double.isNaN(u)) {
+                    MeterView mv = new MeterView(this);
+                    mv.set(Math.min(1, u), col);
+                    card.addView(mv, ui.matchTop(10));
+                }
+                TextView stt = ui.text(it.status(plan.nowKm, now), 12.5f, st == 0 ? Ui.RED : Ui.TEXT2, false);
+                stt.setPadding(0, ui.dp(6), 0, 0);
+                card.addView(stt);
+                card.setOnClickListener(v -> editServiceItem(car, plan, it));
+                LinearLayout.LayoutParams lp = Ui.match();
+                lp.bottomMargin = ui.dp(8);
+                c.addView(card, lp);
             }
             TextView note = ui.text((ServicePlan.hasMakerPlan(car)
                     ? "Сроки — по регламенту Fiat для Doblò (инструкция Fiat, план обслуживания). При тяжёлых условиях (город, пыль, прицеп) Fiat велит проверять чаще. "
@@ -3639,17 +3751,31 @@ public class MainActivity extends Activity {
     private void batteryScreen() {
         LinearLayout c = page("Аккумулятор и стартер", null, null);
         final int s = screen;
+        // 3.16: кольцо напряжения и плитки проверки пуска вместо строк текста
         LinearLayout now = ui.card();
-        now.addView(ui.text("Сейчас на разъёме", 13f, Ui.TEXT2, false));
-        TextView big = ui.text("—", 34f, Ui.TEXT, true);
-        now.addView(big);
-        TextView verdict = ui.text("", 13.5f, Ui.TEXT2, false);
-        now.addView(verdict);
+        LinearLayout nr = ui.hbox();
+        RingView ring = new RingView(this, 104);
+        nr.addView(ring);
+        LinearLayout nt = ui.vbox();
+        nt.setPadding(ui.dp(14), 0, 0, 0);
+        nt.addView(ui.text("Сейчас на разъёме", 12.5f, Ui.TEXT2, false));
+        TextView big = ui.text("—", 15f, Ui.TEXT, true);
+        nt.addView(big);
+        TextView verdict = ui.text("", 13f, Ui.TEXT2, false);
+        verdict.setPadding(0, ui.dp(4), 0, 0);
+        nt.addView(verdict);
+        nr.addView(nt, Ui.weight(1));
+        now.addView(nr);
         c.addView(now);
+        c.addView(ui.label("Проверка пуска"));
+        Ui.Metric mRest = ui.metric("ДО ПУСКА", "В", Ui.TEXT, false), mMin = ui.metric("МИНИМУМ ПРИ ПУСКЕ", "В", Ui.ORANGE, false);
+        Ui.Metric mRun = ui.metric("ПОСЛЕ ПУСКА", "В", Ui.GREEN, false), mCrank = ui.metric("ПРОКРУТКА", "с", Ui.CYAN, false);
+        c.addView(ui.pair(mRest.view, mMin.view));
+        c.addView(ui.pair(mRun.view, mCrank.view));
         LinearLayout res = ui.card();
-        TextView rt = ui.text("Проверка пуска: заглушите двигатель, нажмите кнопку и в течение 10 секунд заведите машину.", 13.5f, Ui.TEXT2, false);
+        TextView rt = ui.text("Заглушите двигатель, нажмите «Проверить пуск» и в течение 10 секунд заведите машину.", 13.5f, Ui.TEXT2, false);
         res.addView(rt);
-        c.addView(res, ui.matchTop(12));
+        c.addView(res);
         final boolean[] crank = {false};
         c.addView(ui.button("▶  Проверить пуск", Ui.GREEN, true, () -> crank[0] = true), ui.matchTop(12));
         TextView norms = ui.text("Нормы: двигатель заглушен — 12,6–12,8 В полный заряд, около 12,4 В — примерно 75 %, 12,2 В и ниже — разряжен "
@@ -3668,7 +3794,13 @@ public class MainActivity extends Activity {
                     String ver = Double.isNaN(v) ? "" : v >= 13.5 ? (v > 14.8 ? "⚠ Выше нормы 14,8 В — перезаряд (регулятор генератора)" : "Двигатель работает, генератор заряжает ✓ (норма 13,5–14,8 В)")
                             : v >= 12.6 ? "Заглушен: аккумулятор заряжен ✓" : v >= 12.4 ? "Заглушен: заряжен примерно на 75 % — стоит подзарядить"
                             : v > 12.2 ? "Заглушен: аккумулятор подсел" : v > 11.8 ? "Заглушен: аккумулятор разряжен — нужна зарядка" : "Заглушен: сильно разряжен (11,8 В и ниже)";
-                    onScreen(s, () -> { big.setText(txt); verdict.setText(ver); });
+                    int vc = Double.isNaN(v) ? Ui.TEXT2 : v > 14.8 ? Ui.RED : v >= 13.5 ? Ui.GREEN : v >= 12.6 ? Ui.GREEN : v >= 12.4 ? Ui.YELLOW : v > 11.8 ? Ui.ORANGE : Ui.RED;
+                    onScreen(s, () -> {
+                        ring.set(Double.isNaN(v) ? Double.NaN : (v - 11.5) / (15.0 - 11.5), vc, Double.isNaN(v) ? "—" : String.format(Locale.ROOT, "%.1f", v), "вольт");
+                        big.setText(Double.isNaN(v) ? "—" : v >= 13.5 ? "Двигатель работает" : "Двигатель заглушен");
+                        verdict.setText(ver);
+                        verdict.setTextColor(vc == Ui.GREEN ? Ui.TEXT2 : vc);
+                    });
                     if (crank[0]) {
                         crank[0] = false;
                         double rest = v, min = v;
@@ -3697,9 +3829,16 @@ public class MainActivity extends Activity {
                         String sum = String.format(Locale.ROOT, "покой %.1f В · пуск мин. %.1f В%s · зарядка %.1f В", rs, mn,
                                 Double.isNaN(crankS) ? "" : String.format(Locale.ROOT, " · прокрутка %.1f с", crankS), rn);
                         ui(() -> { batteryText = sum; batteryState = st; });
-                        onScreen(s, () -> rt.setText(String.format(Locale.ROOT,
-                                "До пуска: %.2f В\nМинимум при пуске: %.2f В — %s\nВремя прокрутки: %s — %s\nПосле пуска: %.2f В — %s", rs, mn, verdictCrank,
-                                Double.isNaN(crankS) ? "—" : String.format(Locale.ROOT, "%.1f с", crankS), verdictTime, rn, verdictRun)));
+                        onScreen(s, () -> {
+                            mRest.set(String.format(Locale.ROOT, "%.2f", rs), "в покое");
+                            mMin.set(String.format(Locale.ROOT, "%.2f", mn), mn >= 9.6 ? "норма — от 9,6" : "ниже 9,6 — слабый");
+                            mMin.value.setTextColor(mn >= 9.6 ? Ui.GREEN : Ui.RED);
+                            mRun.set(String.format(Locale.ROOT, "%.2f", rn), rn >= 13.5 && rn <= 14.8 ? "зарядка в норме" : "вне 13,5–14,8");
+                            mRun.value.setTextColor(rn >= 13.5 && rn <= 14.8 ? Ui.GREEN : Ui.ORANGE);
+                            mCrank.set(Double.isNaN(crankS) ? "—" : String.format(Locale.ROOT, "%.1f", crankS), verdictTime);
+                            rt.setText("Пуск: " + verdictCrank + "\nЗарядка: " + verdictRun);
+                            rt.setTextColor(st == BuyerReport.BAD ? Ui.ORANGE : Ui.TEXT);
+                        });
                         AppLog.log(String.format(Locale.ROOT, "Проверка АКБ: покой %.2f, пуск мин %.2f, прокрутка %s, работа %.2f", rs, mn,
                                 Double.isNaN(crankS) ? "—" : String.format(Locale.ROOT, "%.1f с", crankS), rn));
                     }
@@ -3729,6 +3868,53 @@ public class MainActivity extends Activity {
             TextView t = ui.text(mark + f.text, 13.5f, col, false);
             t.setPadding(0, ui.dp(4), 0, ui.dp(4));
             card.addView(t);
+        }
+    }
+
+    /** 3.16: плитки главных показателей дизеля и поправки форсунок (что машина отдала). */
+    private void dieselTiles(LinearLayout c, Map<String, ModelData.Value> m) {
+        String[][] want = {
+                {"FIAT_RAIL", "FRP_A", "ДАВЛЕНИЕ В РАМПЕ", "rail"}, {"FIAT_195A", "BP_A_ACT", "НАДДУВ", "boost"},
+                {"FIAT_18A0", "VGT_A_ACT", "ГЕОМЕТРИЯ ТУРБИНЫ", "vgt"}, {"EGR_A_ACT", "", "КЛАПАН EGR", "egr"},
+                {"FIAT_1003", "", "ОХЛАЖДАЮЩАЯ", "cool"}, {"FIAT_1900", "FRT_A", "ТОПЛИВО", "fuel"},
+                {"FIAT_OIL_DEGRAD", "", "ИЗНОС МАСЛА", "oil"}, {"FIAT_1955", "", "НАПРЯЖЕНИЕ", "volt"}};
+        List<View> tiles = new ArrayList<>();
+        for (String[] w : want) {
+            ModelData.Value v = m.get(w[0]);
+            if (v == null && !w[1].isEmpty()) v = m.get(w[1]);
+            if (v == null || v.sig.map != null) continue;
+            String txt = v.text;
+            int sp = txt.lastIndexOf(' ');
+            boolean hasUnit = sp > 0 && !Character.isDigit(txt.charAt(txt.length() - 1));
+            Ui.Metric mt = ui.metric(w[2], hasUnit ? txt.substring(sp + 1) : "", Ui.CYAN, false);
+            String sub = "";
+            if (w[3].equals("rail")) { ModelData.Value cmd = m.get(m.containsKey("FIAT_RAIL_CMD") ? "FIAT_RAIL_CMD" : "FRP_A_CMD"); if (cmd != null) sub = "задано " + cmd.text; }
+            if (w[3].equals("vgt")) { ModelData.Value cmd = m.get(m.containsKey("FIAT_189F") ? "FIAT_189F" : "VGT_A_CMD"); if (cmd != null) sub = "задано " + cmd.text; }
+            if (w[3].equals("egr")) { ModelData.Value cmd = m.get("EGR_A_CMD"); if (cmd != null) sub = "задано " + cmd.text; }
+            if (w[3].equals("oil")) sub = v.num >= 80 ? "пора менять масло" : "по расчёту блока";
+            mt.set(hasUnit ? txt.substring(0, sp) : txt, sub);
+            if (w[3].equals("oil") && v.num >= 80) mt.value.setTextColor(Ui.ORANGE);
+            tiles.add(mt.view);
+        }
+        if (!tiles.isEmpty()) c.addView(ui.label("Главное"));
+        for (int i = 0; i < tiles.size(); i += 2) c.addView(ui.pair(tiles.get(i), i + 1 < tiles.size() ? tiles.get(i + 1) : null));
+        ModelData.Value i1 = m.get("FIAT_INJ1");
+        if (i1 != null) {
+            double[] inj = new double[4];
+            String[] ids = {"FIAT_INJ1", "FIAT_INJ2", "FIAT_INJ3", "FIAT_INJ4"};
+            for (int k = 0; k < 4; k++) { ModelData.Value v = m.get(ids[k]); inj[k] = v == null ? Double.NaN : v.num; }
+            ModelData.Value cool = m.get("FIAT_1003");
+            boolean warm = cool != null && cool.num >= ColdStart.WARM_C - 10;
+            LinearLayout ic = ui.card();
+            ic.addView(ui.text("Поправки форсунок, мг/такт", 15f, Ui.TEXT, true));
+            TextView ih = ui.text(warm ? "Зелёная зона ±2 — норма на прогретом холостом (сервисная таблица Fiat, по fiatforum)."
+                    : "Мотор не прогрет — оценивать поправки лучше на прогретом холостом; сейчас — только сравнение цилиндров.", 12f, Ui.TEXT2, false);
+            ih.setPadding(0, ui.dp(2), 0, ui.dp(10));
+            ic.addView(ih);
+            InjectorView iv = new InjectorView(this);
+            iv.set(inj, warm);
+            ic.addView(iv);
+            c.addView(ic, ui.matchTop(0));
         }
     }
 
@@ -3775,6 +3961,8 @@ public class MainActivity extends Activity {
             dieselFindings(sum, DieselCheck.analyze(dieselOnce, dieselKm()));
             if (sum.getChildCount() == 0) sum.addView(ui.text("Выводов по одному чтению нет — смотрите показатели ниже.", 13f, Ui.TEXT2, false));
             c.addView(sum);
+            // 3.16: главное — плитками, поправки форсунок — полосами по цилиндрам; полный список — ниже
+            dieselTiles(c, dieselOnce);
             LinearLayout std = ui.card(), fiat = ui.card();
             for (ModelData.Value v : dieselOnce.values()) (DieselCheck.isFiatValue(v) ? fiat : std).addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
             if (fiat.getChildCount() > 0) {
@@ -4858,8 +5046,16 @@ public class MainActivity extends Activity {
         LinearLayout c = page("История", null, null);
         List<HistoryStore.Entry> all = HistoryStore.readAll(getFilesDir());
         if (all.isEmpty()) {
-            c.addView(ui.text("История пуста. Она появится после первой проверки ошибок.", 14f, Ui.TEXT2, false));
+            c.addView(emptyCard("📋", "История пуста", "Она появится после первой проверки ошибок.", null, null));
             return;
+        }
+        if (all.size() >= 2) {
+            int from = Math.max(0, all.size() - 60);
+            double[] cnt = new double[all.size() - from];
+            for (int i = from; i < all.size(); i++) cnt[i - from] = all.get(i).all().size();
+            c.addView(chartCard("Ошибок при проверках", new LineChart(this, cnt, Ui.RED).format("%.0f"), new double[][]{cnt},
+                    "слева — старые проверки, справа — последние", "%.0f"));
+            c.addView(ui.label("Проверки"));
         }
         int shown = 0;
         for (int i = all.size() - 1; i >= 0 && shown < 50; i--, shown++) {

@@ -252,7 +252,7 @@ final class Ui {
     /** Плитка показателя: подпись, крупное значение с единицей, строка пояснения, по желанию — график. */
     static final class Metric {
         LinearLayout view;
-        TextView value, unit, sub;
+        TextView label, value, unit, sub;
         SparkView spark;
 
         void set(String v, String s) {
@@ -270,6 +270,7 @@ final class Ui {
         l.setSingleLine(true);
         l.setEllipsize(TextUtils.TruncateAt.END);
         c.addView(l);
+        m.label = l;
         LinearLayout r = hbox();
         r.setGravity(Gravity.BOTTOM);
         m.value = text("—", 28f, color, true);

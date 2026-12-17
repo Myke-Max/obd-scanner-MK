@@ -51,6 +51,17 @@ final class ServicePlan {
             return (lastTime + everyMonths * 30L * DAY - now) / DAY;
         }
 
+        /** 3.16: какая часть срока прошла (0…1 и больше — просрочено) — по пробегу или по времени, что ближе; NaN — не считается. */
+        double used(long nowKm, long now) {
+            double u = Double.NaN;
+            if (everyKm > 0 && lastKm >= 0 && nowKm >= 0) u = (nowKm - lastKm) / (double) everyKm;
+            if (everyMonths > 0 && lastTime > 0) {
+                double t = (now - lastTime) / (double) (everyMonths * 30L * DAY);
+                u = Double.isNaN(u) ? t : Math.max(u, t);
+            }
+            return u;
+        }
+
         /** 0 — просрочено, 1 — скоро (меньше 1000 км или 30 дней), 2 — в порядке, -1 — нет данных. */
         int state(long nowKm, long now) {
             if (!set()) return -1;
