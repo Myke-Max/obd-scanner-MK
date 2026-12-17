@@ -215,6 +215,9 @@ public class UiWalkTest {
                 {"modelPickScreen", "Модель в базе", "Модель"},
                 {"settingsScreen", "Настройки", "Telegram"},
                 {"adapterScreen", "Адаптер", "Что работает с этим адаптером"},
+                {"dpfScreen", "Фильтр и регенерация", "выжиг", "Нет данных"},
+                {"dieselScreen", "Дизельный мотор", "стандарту", "не отдала"},
+                {"engineTestScreen", "Тест двигателя", "Начать тест"},
         };
         int n = 4;
         for (String[] sc : screens) {

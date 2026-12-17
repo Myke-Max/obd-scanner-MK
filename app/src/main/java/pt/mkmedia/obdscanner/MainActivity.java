@@ -2119,6 +2119,7 @@ public class MainActivity extends Activity {
             Ui.Metric m = ui.metric(p.name, p.unit, Ui.CYAN, true);
             m.label.setSingleLine(false);
             m.label.setMaxLines(2);
+            m.label.setMinLines(2);
             m.label.setText(p.name);
             MeterView mv = new MeterView(this);
             m.view.addView(mv, 2, ui.matchTop(6));
@@ -2723,9 +2724,10 @@ public class MainActivity extends Activity {
                 for (String[] r : rows) {
                     int sp = r[1].lastIndexOf(' ');
                     boolean unit = sp > 0 && !Character.isDigit(r[1].charAt(r[1].length() - 1));
-                    Ui.Metric m = ui.metric(r[0], unit ? r[1].substring(sp + 1) : "", Ui.ORANGE, false);
+                    Ui.Metric m = ui.metric(r[0], unit ? r[1].substring(sp + 1) : "", Ui.TEXT, false);
                     m.label.setSingleLine(false);
                     m.label.setMaxLines(2);
+                    m.label.setMinLines(2);
                     m.set(unit ? r[1].substring(0, sp) : r[1], null);
                     m.value.setTextSize(22f);
                     if (pend == null) pend = m.view;
@@ -3145,16 +3147,20 @@ public class MainActivity extends Activity {
             List<ModelData.Value> l = condition.get(t[0]);
             if (l == null || l.isEmpty()) continue;
             any = true;
-            c.addView(ui.label(t[1] + "  " + t[2] + " · " + l.size()));
+            c.addView(ui.label(t[1] + "  " + t[2]));
             LinearLayout card = ui.card();
-            int shown = 0;
+            // 3.17.3 (снимок экрана из сборки: «Transmission fluid temperature, variant 10/11/14/21/9/12» — шесть одинаковых строк):
+            // варианты одного показателя с тем же значением — одной строкой
+            Map<String, String> seen = new LinkedHashMap<>();
+            int shown = 0, hidden = 0;
             for (ModelData.Value v : l) {
-                if (shown++ >= 40) {
-                    card.addView(ui.text("… и ещё " + (l.size() - 40) + " — полностью в «Данные модели»", 12f, Ui.TEXT2, false));
-                    break;
-                }
-                card.addView(ui.kv(v.sig.name, v.text, Ui.TEXT));
+                String base = v.sig.name.replaceAll("(?i),?\\s*variant\\s*\\d+\\s*$", "").trim();
+                if (v.text.equals(seen.get(base))) continue;
+                seen.put(base, v.text);
+                if (shown++ >= 40) { hidden++; continue; }
+                card.addView(ui.kv(base, v.text, Ui.TEXT));
             }
+            if (hidden > 0) card.addView(ui.text("… и ещё " + hidden + " — полностью в «Данные модели»", 12f, Ui.TEXT2, false));
             c.addView(card);
         }
         if (!any) {
@@ -3689,7 +3695,8 @@ public class MainActivity extends Activity {
                 LinearLayout tx = ui.vbox();
                 tx.setPadding(ui.dp(12), 0, ui.dp(6), 0);
                 tx.addView(ui.text(it.name, 14.5f, Ui.TEXT, true));
-                tx.addView(ui.text("каждые " + every(it), 11.5f, Ui.TEXT2, false));
+                String ev = every(it);
+                tx.addView(ui.text(ev.equals("срок не задан") ? "срок не задан — нажмите, чтобы вписать" : "каждые " + ev, 11.5f, Ui.TEXT2, false));
                 top.addView(tx, Ui.weight(1));
                 top.addView(ui.chip(st == 0 ? "просрочено" : st == 1 ? "скоро" : st == 2 ? "в порядке" : "нет данных", col));
                 card.addView(top);
@@ -3847,8 +3854,11 @@ public class MainActivity extends Activity {
         c.addView(ui.label("Проверка пуска"));
         Ui.Metric mRest = ui.metric("ДО ПУСКА", "В", Ui.TEXT, false), mMin = ui.metric("МИНИМУМ ПРИ ПУСКЕ", "В", Ui.ORANGE, false);
         Ui.Metric mRun = ui.metric("ПОСЛЕ ПУСКА", "В", Ui.GREEN, false), mCrank = ui.metric("ПРОКРУТКА", "с", Ui.CYAN, false);
-        c.addView(ui.pair(mRest.view, mMin.view));
-        c.addView(ui.pair(mRun.view, mCrank.view));
+        LinearLayout crankTiles = ui.vbox();
+        crankTiles.addView(ui.pair(mRest.view, mMin.view));
+        crankTiles.addView(ui.pair(mRun.view, mCrank.view));
+        crankTiles.setVisibility(View.GONE);
+        c.addView(crankTiles);
         LinearLayout res = ui.card();
         TextView rt = ui.text("Заглушите двигатель, нажмите «Проверить пуск» и в течение 10 секунд заведите машину.", 13.5f, Ui.TEXT2, false);
         res.addView(rt);
@@ -3907,6 +3917,7 @@ public class MainActivity extends Activity {
                                 Double.isNaN(crankS) ? "" : String.format(Locale.ROOT, " · прокрутка %.1f с", crankS), rn);
                         ui(() -> { batteryText = sum; batteryState = st; });
                         onScreen(s, () -> {
+                            crankTiles.setVisibility(View.VISIBLE);
                             mRest.set(String.format(Locale.ROOT, "%.2f", rs), "в покое");
                             mMin.set(String.format(Locale.ROOT, "%.2f", mn), mn >= 9.6 ? "норма — от 9,6" : "ниже 9,6 — слабый");
                             mMin.value.setTextColor(mn >= 9.6 ? Ui.GREEN : Ui.RED);
