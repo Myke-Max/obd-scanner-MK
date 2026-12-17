@@ -190,8 +190,8 @@ final class ColdStart {
         out.add(new DieselCheck.Finding(DieselCheck.INFO, String.format(Locale.ROOT,
                 "Записано %.1f мин работы мотора, замеров %d. Охлаждающая: %s → %s, топливо: %s → %s.",
                 (b.ms - a.ms) / 60000.0, run.size(), f(a.cool, "%.0f °C"), f(b.cool, "%.0f °C"), f(a.fuel, "%.0f °C"), f(b.fuel, "%.0f °C"))));
-        String st = stalls(all);
-        if (!st.isEmpty()) out.add(new DieselCheck.Finding(DieselCheck.WARN, st));
+        String stall = stalls(all);
+        if (!stall.isEmpty()) out.add(new DieselCheck.Finding(DieselCheck.WARN, stall));
         List<List<Sample>> w = windows(run);
         List<Sample> first = w.get(0), last = w.get(1);
         String[] names = {"первая минута после запуска", "последняя минута записи"};

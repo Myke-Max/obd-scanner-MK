@@ -36,6 +36,12 @@ class FakeObd extends ObdConnection {
     }
 
     @Override
+    public synchronized String monitor(String cmd, int durationMs) {
+        sent.add(cmd.replace(" ", ""));
+        return "";
+    }
+
+    @Override
     public synchronized String send(String cmd, int timeoutMs) {
         String c = norm(cmd);
         sent.add(c);
