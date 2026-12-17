@@ -25,6 +25,7 @@ final class LineChart extends View {
     private final int[] colors;
     private final String[] names;
     private double xSpanSec = Double.NaN;      // длительность всей записи — подписи времени снизу
+    private String[] xl;                       // 3.18.0: подписи точек снизу (даты проверок) вместо времени
     private String fmt = "%.0f";
     private final List<double[]> lines = new ArrayList<>();   // {значение, цвет}
     private final List<String> lineNames = new ArrayList<>();
@@ -73,6 +74,12 @@ final class LineChart extends View {
     /** Длительность записи, с: внизу — время «0:00 … 12:15». */
     LineChart span(double seconds) {
         xSpanSec = seconds;
+        return this;
+    }
+
+    /** 3.18.0: подпись каждой точки (например, дата проверки): снизу — первая, средняя и последняя, у пальца — своя. */
+    LineChart xLabels(String[] labels) {
+        xl = labels;
         return this;
     }
 
@@ -134,7 +141,7 @@ final class LineChart extends View {
         float labelW = 0;
         for (double v = lo; v <= hi + step / 2; v += step) labelW = Math.max(labelW, axis.measureText(String.format(Locale.ROOT, fmt, v)));
         float left = labelW + 8 * dp, right = getWidth() - 4 * dp, top = 6 * dp;
-        float bottom = getHeight() - (Double.isNaN(xSpanSec) ? 6 * dp : 20 * dp);
+        float bottom = getHeight() - (Double.isNaN(xSpanSec) && xl == null ? 6 * dp : 20 * dp);
         float h = bottom - top, w = right - left;
         lastLeft = left;
         lastW = w;
@@ -159,6 +166,18 @@ final class LineChart extends View {
             c.drawText(clock(xSpanSec / 2), left + w / 2, getHeight() - 4 * dp, axis);
             axis.setTextAlign(Paint.Align.RIGHT);
             c.drawText(clock(xSpanSec), right, getHeight() - 4 * dp, axis);
+        } else if (xl != null && xl.length > 0) {
+            int last = Math.min(n, xl.length) - 1;
+            axis.setTextAlign(Paint.Align.LEFT);
+            c.drawText(xl[0], left, getHeight() - 4 * dp, axis);
+            if (last >= 2) {
+                axis.setTextAlign(Paint.Align.CENTER);
+                c.drawText(xl[last / 2], left + w * (last / 2) / (n - 1), getHeight() - 4 * dp, axis);
+            }
+            if (last >= 1) {
+                axis.setTextAlign(Paint.Align.RIGHT);
+                c.drawText(xl[last], left + w * last / (n - 1), getHeight() - 4 * dp, axis);
+            }
         }
         // пороги
         for (int i = 0; i < lines.size(); i++) {
@@ -213,6 +232,7 @@ final class LineChart extends View {
             List<String> rows = new ArrayList<>();
             List<Integer> rc = new ArrayList<>();
             if (!Double.isNaN(xSpanSec)) { rows.add(clock(xSpanSec * touch / (n - 1))); rc.add(Ui.TEXT2); }
+            else if (xl != null && touch < xl.length) { rows.add(xl[touch]); rc.add(Ui.TEXT2); }
             for (int k = 0; k < d.length; k++) {
                 if (touch >= d[k].length || Double.isNaN(d[k][touch])) continue;
                 int col = colors[k % colors.length];

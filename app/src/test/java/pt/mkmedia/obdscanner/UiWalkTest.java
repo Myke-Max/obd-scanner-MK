@@ -218,6 +218,7 @@ public class UiWalkTest {
                 {"dpfScreen", "Фильтр и регенерация", "выжиг", "Нет данных"},
                 {"dieselScreen", "Дизельный мотор", "стандарту", "не отдала"},
                 {"engineTestScreen", "Тест двигателя", "Начать тест"},
+                {"injectorScreen", "Проверка форсунок", "Холостой"},
         };
         int n = 4;
         for (String[] sc : screens) {

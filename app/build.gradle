@@ -10,8 +10,8 @@ android {
         applicationId 'pt.mkmedia.obdscanner'
         minSdk 24
         targetSdk 34
-        versionCode 74
-        versionName '3.17.5'
+        versionCode 75
+        versionName '3.18.0'
         // Журнал на компьютер в реальном времени (LiveRelay). Ключ открыт по решению владельца (06.12.2026):
         // им можно только дописать строки в журнал на компьютере (файл не больше 20 МБ). Новый ключ — тот же в .env сервиса obd-live (/home/mk/obd-live).
         // 3.12.5 (12.12.2026): журнал принимает отдельный сервис obd-live на компьютере владельца (раньше — кросспостер)

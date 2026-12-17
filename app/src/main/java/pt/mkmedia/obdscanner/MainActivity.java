@@ -47,6 +47,7 @@ import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Deque;
@@ -2860,6 +2861,17 @@ public class MainActivity extends Activity {
         engineFindings = null;
         batteryText = "";
         batteryState = BuyerReport.NONE;
+        // 3.18.0: проверка форсунок — новая проверка при новом подключении (прошлые — в истории на телефоне)
+        injIdle = null;
+        injSnaps = null;
+        injSnapL = null;
+        injDecay = null;
+        injOffL = null;
+        injMode06 = null;
+        injRunT = 0;
+        injSel = -1;
+        injStatus = "";
+        injCold = null;
     }
 
     /** 3.10: итог проверки аккумулятора и стартера (для отчёта и PDF). */
@@ -4079,6 +4091,7 @@ public class MainActivity extends Activity {
             }
         }
         c.addView(ui.button("🧪  Замеры дизеля (холостой, 2500, разгон) — в «Тестах»", Ui.PRIMARY, false, () -> go(this::dieselPhasesScreen)), ui.matchTop(12));
+        c.addView(ui.button("💉  Проверка форсунок — по цилиндрам, рампа, сравнение запусков", Ui.PINK, false, () -> go(this::injectorScreen)), ui.matchTop(8));
         TextView src0 = ui.text("Определения показателей — OBDb: SAEJ1979 и FIAT-Panda (github.com/OBDb, CC BY-SA 4.0). Оценки ⚠/✓ — только там, где есть источник (он назван); остальное — цифры машины и код ошибки, который ставит сам блок.", 11f, Ui.TEXT2, false);
         src0.setPadding(ui.dp(4), ui.dp(12), 0, 0);
         c.addView(src0);
@@ -4278,6 +4291,562 @@ public class MainActivity extends Activity {
         dDpf.set(num(x.dpfDp * 10, "%.0f"), Double.isNaN(x.soot) ? "перепад давления" : "засорён " + num(x.soot, "%.0f") + " %");
     }
 
+    // ============================== 3.18.0: проверка форсунок ==============================
+
+    private volatile boolean injBusy = false;
+    private int injSel = -1;
+    private String injStatus = "";
+    private long injRunT = 0;                                   // начало проверки — ключ записи в истории
+    private InjectorCheck.Idle injIdle;
+    private List<InjectorCheck.Sample> injSnapL, injOffL;
+    private List<InjectorCheck.Snap> injSnaps;
+    private InjectorCheck.Decay injDecay;
+    private List<ServiceGuide.Test> injMode06;
+    private volatile List<InjectorCheck.ColdRun> injCold;       // сравнение холодных запусков (грузится в фоне)
+    private Ui.Metric iRpm, iRail;
+    private InjectorView iInj;
+
+    private String injKey() {
+        return DpfHistory.key(car(), demoMode);
+    }
+
+    /**
+     * 3.18.0 (владелец: «какие ещё способы проверить форсунки через приложение? … делай тест»): три этапа на прогретом моторе —
+     * холостой, резкий газ, выключение — и сравнение холодных запусков и прошлых проверок. Логика и источники — InjectorCheck.
+     */
+    private void injectorScreen() {
+        LinearLayout c = page("Проверка форсунок", null, null);
+        final int s = screen;
+        if (adapterBlocks(c)) return;
+        if (kline()) {
+            c.addView(klineCard("Проверка форсунок"));
+            return;
+        }
+        final String[][] ph = {
+                {InjectorCheck.IDLE, "Холостой", "1 мин", "Мотор прогрет (лучше сразу после поездки), нейтраль, машина стоит. Свет, печку и кондиционер выключите. "
+                        + "Ничего не нажимайте."},
+                {InjectorCheck.SNAP, "Резкий газ", "до 45 с", "На нейтрали, машина стоит: 3 раза резко нажмите газ в пол и сразу отпустите, между нажатиями — "
+                        + "5 секунд. Приложение само найдёт нажатия."},
+                {InjectorCheck.OFF, "Выключение", "до 1,5 мин", "Мотор на холостом. Нажмите «Начать этап», потом выключите зажигание ключом и 20 секунд "
+                        + "ничего не трогайте: приложение пишет, как падает давление в рампе, пока блок ещё отвечает."}};
+        boolean[] done = {injIdle != null, injSnaps != null, injDecay != null};
+        String[] names = {ph[0][1], ph[1][1], ph[2][1]};
+        if (injSel < 0 || injSel >= ph.length) {
+            injSel = 0;
+            for (int i = 0; i < ph.length; i++) if (!done[i]) { injSel = i; break; }
+        }
+        final int sel = injSel;
+        TextView intro = ui.text("Поправки форсунок по цилиндрам, давление в рампе при резком газе и после выключения. Только чтение — в блок "
+                + "ничего не пишется. Своих норм нет: оценка поправок — по норме с источником, остальное — сравнение с прошлыми проверками этой машины.",
+                12.5f, Ui.TEXT2, false);
+        intro.setPadding(ui.dp(4), 0, 0, ui.dp(10));
+        c.addView(intro);
+        c.addView(ui.stepper(names, sel, done, k -> {
+            if (injBusy) {
+                toast("Идёт замер — дождитесь его конца.");
+                return;
+            }
+            injSel = k;
+            refresh();
+        }));
+        LinearLayout step = ui.card();
+        step.addView(ui.text("Этап " + (sel + 1) + " из " + ph.length + " · " + ph[sel][1] + " · " + ph[sel][2], 16f, Ui.TEXT, true));
+        TextView ins = ui.text(ph[sel][3], 13.5f, Ui.TEXT2, false);
+        ins.setPadding(0, ui.dp(4), 0, ui.dp(10));
+        step.addView(ins);
+        TextView status = ui.text(injBusy ? "Идёт замер…" : injStatus.isEmpty() ? "Нажмите «Начать этап»." : injStatus, 14f, Ui.PRIMARY, true);
+        step.addView(status);
+        MeterView prog = new MeterView(this);
+        step.addView(prog, ui.matchTop(8));
+        final TextView[] btn = new TextView[1];
+        btn[0] = ui.button(injBusy ? "Идёт замер…" : done[sel] ? "↻  Повторить этап" : "▶  Начать этап", Ui.GREEN, true, () -> {
+            if (injBusy) {
+                toast("Идёт замер — дождитесь его конца.");
+                return;
+            }
+            injBusy = true;
+            btn[0].setText("Идёт замер…");
+            status.setText("Этап «" + ph[sel][1] + "» начат…");
+            prog.set(0, Ui.PRIMARY);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            runInjStage(s, ph[sel][0], ph[sel][1], status, prog);
+        });
+        step.addView(btn[0], ui.matchTop(12));
+        c.addView(step, ui.matchTop(10));
+
+        iRpm = ui.metric("ОБОРОТЫ", "об/мин", Ui.CYAN, true);
+        iRail = ui.metric("ДАВЛЕНИЕ В РАМПЕ", "бар", Ui.PURPLE, true);
+        c.addView(ui.pair(iRpm.view, iRail.view), ui.matchTop(10));
+        LinearLayout live = ui.card();
+        live.addView(ui.text("Поправки форсунок сейчас, мг/такт", 15f, Ui.TEXT, true));
+        iInj = new InjectorView(this);
+        live.addView(iInj, ui.matchTop(8));
+        c.addView(live);
+
+        // ---- итоги этапов ----
+        if (injIdle != null) injIdleCard(c);
+        if (injSnaps != null) injSnapCard(c);
+        if (injDecay != null) injOffCard(c);
+        if (injMode06 != null) injMode06Card(c);
+
+        // ---- прошлые проверки ----
+        List<org.json.JSONObject> past = InjectorCheck.checks(this, injKey());
+        if (!past.isEmpty()) {
+            c.addView(ui.label("Проверки этой машины"));
+            LinearLayout pc = ui.card();
+            for (int i = past.size() - 1; i >= 0 && i >= past.size() - 10; i--) pc.addView(injPastRow(past.get(i)));
+            TextView pn = ui.text("Поправки — средние на холостом, ц1…; «газ» — наибольший недобор давления в рампе против команды; «выкл.» — давление "
+                    + "в момент выключения → через 2 с.", 11.5f, Ui.TEXT2, false);
+            pn.setPadding(0, ui.dp(8), 0, 0);
+            pc.addView(pn);
+            c.addView(pc);
+        }
+
+        // ---- холодные запуски ----
+        injColdCard(c, s);
+
+        // ---- без приложения ----
+        c.addView(ui.label("Точнее — без приложения"));
+        LinearLayout hand = ui.card();
+        hand.addView(ui.steps(
+                "Свечи накала — мультиметром, не выкручивая: сопротивление всех четырёх, сравнить между собой.",
+                "Переставить свечи накала местами (например, 1 ↔ 4) и сделать «Холодный запуск»: картина поправок ушла за свечой — дело в свече; "
+                        + "осталась на месте — форсунка или компрессия. Сравнение запусков — выше.",
+                "Обратный слив: на обратку каждой форсунки — трубка с ёмкостью, несколько минут на холостом. Форсунка, которая сливает заметно "
+                        + "больше остальных, течёт внутри.",
+                "Компрессия по цилиндрам — манометром через отверстия свечей накала."));
+        c.addView(hand);
+        TextView src = ui.text("Норма поправок от −2 до +2 мг/такт на прогретом (90 °C и выше) холостом — сервисная таблица Fiat (по fiatforum), так же на "
+                + "форуме MultiECUScan. Для рампы, резкого газа и выключения норм в источниках нет — только цифры и сравнение с прошлыми проверками. "
+                + "Показатели — OBDb: FIAT-Panda, Alfa-Romeo-MiTo, FIAT-500, SAEJ1979 (github.com/OBDb, CC BY-SA 4.0); количество впрыска и расход — "
+                + "пробные, единицы в OBDb не подтверждены.", 11.5f, Ui.TEXT2, false);
+        src.setPadding(ui.dp(4), ui.dp(12), 0, 0);
+        c.addView(src);
+    }
+
+    private View injPastRow(org.json.JSONObject o) {
+        StringBuilder sb = new StringBuilder(new SimpleDateFormat("dd.MM HH:mm", Locale.ROOT).format(new Date(o.optLong("t"))));
+        double cool = o.optDouble("cool", Double.NaN);
+        if (!Double.isNaN(cool)) sb.append(" · ОЖ ").append(num(cool, "%.0f°"));
+        org.json.JSONArray inj = o.optJSONArray("inj");
+        if (inj != null) {
+            sb.append(" · ц:");
+            for (int i = 0; i < inj.length(); i++) sb.append(' ').append(inj.isNull(i) ? "—" : num(inj.optDouble(i), "%+.2f"));
+        }
+        double sh = o.optDouble("snapShort", Double.NaN);
+        if (!Double.isNaN(sh)) sb.append(" · газ ").append(num(-sh, "%+.0f %%"));
+        double p0 = o.optDouble("offP0", Double.NaN), p2 = o.optDouble("offP2", Double.NaN);
+        if (!Double.isNaN(p0)) sb.append(" · выкл. ").append(num(p0, "%.0f")).append(" → ").append(num(p2, "%.0f")).append(" бар");
+        TextView t = ui.text(sb.toString(), 12.5f, Ui.TEXT, false);
+        t.setPadding(0, ui.dp(3), 0, ui.dp(3));
+        return t;
+    }
+
+    private void injIdleCard(LinearLayout c) {
+        InjectorCheck.Idle r = injIdle;
+        c.addView(ui.label("✓ Холостой"));
+        LinearLayout k = ui.card();
+        LinearLayout row = ui.hbox();
+        row.addView(statCell(num(r.rpm, "%.0f"), "об/мин (±" + num(r.rpmSd, "%.0f") + ")", Ui.CYAN), Ui.weight(1));
+        row.addView(statCell(num(r.cool, "%.0f °C"), "охлаждающая", Ui.ORANGE), Ui.weight(1));
+        row.addView(statCell(num(r.railCmd, "%.0f"), "рампа, бар (" + num(r.railDev, "%+.1f %%") + ")", Ui.PURPLE), Ui.weight(1));
+        k.addView(row);
+        boolean warm = !Double.isNaN(r.cool) && r.cool >= ColdStart.WARM_C;
+        if (r.cyl > 0) {
+            InjectorView iv = new InjectorView(this);
+            iv.set(Arrays.copyOf(r.inj, 4), warm);
+            k.addView(iv, ui.matchTop(12));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < r.cyl; i++) {
+                sb.append(String.format(Locale.ROOT, "Цил. %d: %s (от %s до %s)", i + 1, num(r.inj[i], "%+.2f"), num(r.injMin[i], "%+.2f"), num(r.injMax[i], "%+.2f")));
+                if (i + 1 < r.cyl) sb.append('\n');
+            }
+            TextView t = ui.text(sb.toString(), 12.5f, Ui.TEXT2, false);
+            t.setPadding(0, ui.dp(6), 0, 0);
+            k.addView(t);
+        } else {
+            k.addView(ui.text("Поправки форсунок по цилиндрам эта машина не отдала (они есть у Fiat и у моделей из базы, где они описаны).", 12.5f, Ui.TEXT2, false));
+        }
+        addKv(k, "Регулятор ТНВД (M-Prop)", r.mprop, "%.1f", " %");
+        addKv(k, "Основной впрыск (пробный показатель)", r.mainQ, "%.2f", "");
+        addKv(k, "Предварительный впрыск (пробный)", r.pilotQ, "%.2f", "");
+        addKv(k, "Время впрыска (пробный)", r.injTime, "%.3f", " мс");
+        addKv(k, "Расход топлива (пробный)", r.flow, "%.2f", "");
+        List<DieselCheck.Finding> fs = new ArrayList<>();
+        if (r.cyl > 0) {
+            int worst = -1;
+            for (int i = 0; i < r.cyl; i++) if (!Double.isNaN(r.inj[i]) && (worst < 0 || Math.abs(r.inj[i]) > Math.abs(r.inj[worst]))) worst = i;
+            if (warm && worst >= 0) {
+                boolean bad = Math.abs(r.inj[worst]) > InjectorView.NORM;
+                fs.add(new DieselCheck.Finding(bad ? DieselCheck.WARN : DieselCheck.OK, String.format(Locale.ROOT,
+                        "Наибольшая поправка — цилиндр %d: %+.2f мг/такт. Норма от −2 до +2 на прогретом холостом (сервисная таблица Fiat, по fiatforum).%s",
+                        worst + 1, r.inj[worst], bad ? " За пределами нормы — форсунку этого цилиндра проверить." : " Все в норме.")));
+            } else if (worst >= 0) {
+                fs.add(new DieselCheck.Finding(DieselCheck.INFO, "Охлаждающая ниже 90 °C — норму ±2 не применяю (она для прогретого мотора), только "
+                        + "сравнение цилиндров и проверок. Для оценки — повторите сразу после поездки."));
+            }
+        }
+        if (!fs.isEmpty()) {
+            LinearLayout fc = ui.vbox();
+            dieselFindings(fc, fs);
+            k.addView(fc, ui.matchTop(8));
+        }
+        c.addView(k);
+    }
+
+    private void injSnapCard(LinearLayout c) {
+        c.addView(ui.label("✓ Резкий газ"));
+        LinearLayout k = ui.card();
+        List<InjectorCheck.Snap> l = injSnaps;
+        if (l.isEmpty()) {
+            k.addView(ui.text("Нажатий газа в записи не нашлось (обороты не поднимались на 500 выше холостых и не возвращались). Повторите этап.", 13f, Ui.TEXT2, false));
+            c.addView(k);
+            return;
+        }
+        double sh = Double.NaN, pk = Double.NaN, rise = 0;
+        for (InjectorCheck.Snap x : l) {
+            if (!Double.isNaN(x.shortPct) && (Double.isNaN(sh) || x.shortPct > sh)) sh = x.shortPct;
+            if (!Double.isNaN(x.peakRpm) && (Double.isNaN(pk) || x.peakRpm > pk)) pk = x.peakRpm;
+            rise += x.riseSec;
+        }
+        LinearLayout row = ui.hbox();
+        row.addView(statCell(String.valueOf(l.size()), "нажатий", Ui.TEXT), Ui.weight(1));
+        row.addView(statCell(num(pk, "%.0f"), "пик, об/мин", Ui.CYAN), Ui.weight(1));
+        row.addView(statCell(num(sh, "%.0f %%"), "недобор рампы", Ui.PURPLE), Ui.weight(1));
+        k.addView(row);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < l.size(); i++) {
+            InjectorCheck.Snap x = l.get(i);
+            sb.append(String.format(Locale.ROOT, "%d: до %s об/мин за %.1f с · рампа: команда до %s, факт до %s бар · наибольший недобор %s",
+                    i + 1, num(x.peakRpm, "%.0f"), x.riseSec, num(x.cmdMax, "%.0f"), num(x.railMax, "%.0f"), num(x.shortPct, "%.0f %%")));
+            if (i + 1 < l.size()) sb.append('\n');
+        }
+        TextView t = ui.text(sb.toString(), 12.5f, Ui.TEXT2, false);
+        t.setPadding(0, ui.dp(8), 0, 0);
+        k.addView(t);
+        TextView ex = ui.text("Если факт каждый раз заметно отстаёт от команды — давление где-то уходит: насос или утечки через форсунки (по всем вместе, "
+                + "не по цилиндрам). Нормы в источниках нет — сравните с прошлыми проверками.", 11.5f, Ui.TEXT2, false);
+        ex.setPadding(0, ui.dp(8), 0, 0);
+        k.addView(ex);
+        c.addView(k);
+        List<InjectorCheck.Sample> sl = injSnapL;
+        if (sl != null && sl.size() >= 2) {
+            int n = sl.size();
+            double[] cmd = new double[n], act = new double[n], rpm = new double[n];
+            for (int i = 0; i < n; i++) {
+                cmd[i] = sl.get(i).railCmd;
+                act[i] = sl.get(i).rail;
+                rpm[i] = sl.get(i).rpm;
+            }
+            double sec = (sl.get(n - 1).ms - sl.get(0).ms) / 1000.0;
+            double[][] rail = {cmd, act};
+            c.addView(chartCard("Рампа: команда и факт, бар", new LineChart(this, rail, new int[]{Ui.TEXT2, Ui.PURPLE}, new String[]{"команда", "факт"})
+                    .span(sec).format("%.0f"), rail, "● серый — команда блока · ● фиолетовый — фактическое давление", "%.0f"));
+            c.addView(chartCard("Обороты, об/мин", new LineChart(this, rpm, Ui.CYAN).span(sec).format("%.0f"), new double[][]{rpm}, null, "%.0f"));
+        }
+    }
+
+    private void injOffCard(LinearLayout c) {
+        c.addView(ui.label("✓ Выключение"));
+        LinearLayout k = ui.card();
+        InjectorCheck.Decay d = injDecay;
+        if (!d.stopped) {
+            k.addView(ui.text("Остановки мотора в записи нет — повторите этап: нажмите «Начать», потом выключите зажигание.", 13f, Ui.TEXT2, false));
+            c.addView(k);
+            return;
+        }
+        if (Double.isNaN(d.p0) || Double.isNaN(d.answeredSec) || d.answeredSec < 0.5) {
+            k.addView(ui.text("После выключения блок не отдал давление в рампе — у этой машины так не измерить.", 13f, Ui.TEXT2, false));
+            c.addView(k);
+            return;
+        }
+        LinearLayout row = ui.hbox();
+        row.addView(statCell(num(d.p0, "%.0f"), "при выкл., бар", Ui.PURPLE), Ui.weight(1));
+        row.addView(statCell(num(d.p2, "%.0f"), "через 2 с", Ui.PURPLE), Ui.weight(1));
+        row.addView(statCell(num(d.p5, "%.0f"), "через 5 с", Ui.PURPLE), Ui.weight(1));
+        row.addView(statCell(Double.isNaN(d.halfSec) ? "—" : num(d.halfSec, "%.1f с"), "упало вдвое", Ui.ORANGE), Ui.weight(1));
+        k.addView(row);
+        TextView ex = ui.text(String.format(Locale.ROOT, "Блок отвечал %.0f с после выключения. Давление уходит через утечки форсунок (обратку), насос и клапаны — "
+                + "по всем вместе. Нормы в источниках нет; если в следующих проверках падает быстрее — утечка растёт.", d.answeredSec), 11.5f, Ui.TEXT2, false);
+        ex.setPadding(0, ui.dp(8), 0, 0);
+        k.addView(ex);
+        c.addView(k);
+        List<InjectorCheck.Sample> ol = injOffL;
+        if (ol != null) {
+            List<Double> v = new ArrayList<>();
+            long from = d.t0 - 3000, to = 0;
+            for (InjectorCheck.Sample x : ol) if (x.ms >= from && !Double.isNaN(x.rail)) { v.add(x.rail); to = x.ms; }
+            if (v.size() >= 2) {
+                double[] a = new double[v.size()];
+                for (int i = 0; i < a.length; i++) a[i] = v.get(i);
+                c.addView(chartCard("Давление в рампе после выключения, бар", new LineChart(this, a, Ui.PURPLE).span((to - Math.max(from, ol.get(0).ms)) / 1000.0)
+                        .format("%.0f"), new double[][]{a}, null, "%.0f"));
+            }
+        }
+    }
+
+    private void injMode06Card(LinearLayout c) {
+        c.addView(ui.label("Самопроверки блока (режим 06)"));
+        LinearLayout k = ui.card();
+        List<ServiceGuide.Test> l = injMode06;
+        if (l.isEmpty()) {
+            k.addView(ui.text("Блок двигателя самопроверок по стандарту (режим 06) не отдаёт.", 13f, Ui.TEXT2, false));
+        } else {
+            int fail = 0;
+            for (ServiceGuide.Test t : l) if (!t.pass) fail++;
+            k.addView(ui.text("Самопроверок: " + l.size() + (fail > 0 ? ", не пройдено: " + fail : ", все пройдены") + ".", 13.5f, fail > 0 ? Ui.ORANGE : Ui.TEXT, true));
+            for (ServiceGuide.Test t : l) {
+                if (t.mid < 0xA2 || t.mid > 0xAD) continue;   // пропуски по цилиндрам (SAE J1979: MID A2 — цилиндр 1 …)
+                k.addView(ui.kv("Цилиндр " + (t.mid - 0xA1) + ", тест " + String.format(Locale.ROOT, "%02X", t.tid), t.detail, t.pass ? Ui.TEXT : Ui.ORANGE));
+            }
+            TextView m = ui.text("Все самопроверки — на экране «Самопроверки блока» в «Тестах».", 11.5f, Ui.TEXT2, false);
+            m.setPadding(0, ui.dp(6), 0, 0);
+            k.addView(m);
+        }
+        c.addView(k);
+    }
+
+    /** Сравнение холодных запусков (история на телефоне; запуски до 3.18.0 — из журнала телефона, один раз). */
+    private void injColdCard(LinearLayout c, int s) {
+        List<InjectorCheck.ColdRun> runs = injCold;
+        if (runs == null) {
+            final String key = injKey();
+            final boolean fiat = DieselCheck.isFiat(carMake(), lastVin) && !demoMode;
+            new Thread(() -> {
+                if (fiat && !InjectorCheck.coldImported(this, key)) {
+                    List<InjectorCheck.ColdRun> got = InjectorCheck.fromLog(AppLog.read(Integer.MAX_VALUE), System.currentTimeMillis());
+                    AppLog.log("Сравнение холодных запусков: из журнала телефона — " + got.size());
+                    InjectorCheck.addColdRuns(this, key, got);
+                    InjectorCheck.markColdImported(this, key);
+                }
+                injCold = InjectorCheck.coldRuns(this, key);
+                if (!injCold.isEmpty()) onScreen(s, this::refresh);
+            }).start();
+            return;
+        }
+        if (runs.isEmpty()) return;
+        c.addView(ui.label("Холодные запуски — сравнение"));
+        LinearLayout k = ui.card();
+        SimpleDateFormat df = new SimpleDateFormat("dd.MM HH:mm", Locale.ROOT);
+        int n = runs.size();
+        if (n >= 2) {
+            double[][] d = new double[4][n];
+            String[] xl = new String[n];
+            for (int i = 0; i < n; i++) {
+                for (int cyl = 0; cyl < 4; cyl++) d[cyl][i] = runs.get(i).first[cyl];
+                xl[i] = new SimpleDateFormat("dd.MM", Locale.ROOT).format(new Date(runs.get(i).start));
+            }
+            int[] ic4 = {Ui.CYAN, Ui.PINK, Ui.YELLOW, Ui.GREEN};
+            c.addView(chartCard("Поправки в первую минуту после пуска, мг/такт", new LineChart(this, d, ic4, new String[]{"ц1", "ц2", "ц3", "ц4"})
+                    .xLabels(xl).format("%+.1f"), d, "● голубой — цил. 1 · ● розовый — цил. 2 · ● жёлтый — цил. 3 · ● зелёный — цил. 4; по точке на запуск", "%+.1f"));
+        }
+        for (int i = n - 1; i >= 0 && i >= n - 12; i--) {
+            InjectorCheck.ColdRun r = runs.get(i);
+            StringBuilder sb = new StringBuilder(df.format(new Date(r.start)));
+            sb.append(" · ОЖ ").append(num(r.cool0, "%.0f")).append("→").append(num(r.coolEnd, "%.0f°"));
+            sb.append(" · 1-я мин:");
+            for (double v : r.first) sb.append(' ').append(num(v, "%+.1f"));
+            boolean anyLast = false;
+            for (double v : r.last) anyLast |= !Double.isNaN(v);
+            if (anyLast) {
+                sb.append(" · конец:");
+                for (double v : r.last) sb.append(' ').append(num(v, "%+.1f"));
+            }
+            TextView t = ui.text(sb.toString(), 12.5f, Ui.TEXT, false);
+            t.setPadding(0, ui.dp(3), 0, ui.dp(3));
+            k.addView(t);
+        }
+        TextView note = ui.text("Одна и та же картина из раза в раз — причина постоянная; растёт — износ. Для опыта с перестановкой свечей накала: "
+                + "сделайте «Холодный запуск» до и после.", 11.5f, Ui.TEXT2, false);
+        note.setPadding(0, ui.dp(8), 0, 0);
+        k.addView(note);
+        c.addView(k);
+    }
+
+    /** Запись в истории проверок: этап дописывается в проверку с началом runT. */
+    private void injSave(String key, long runT, String stage) {
+        try {
+            org.json.JSONObject o = null;
+            for (org.json.JSONObject x : InjectorCheck.checks(this, key)) if (x.optLong("t") == runT) o = x;
+            if (o == null) o = new org.json.JSONObject().put("t", runT);
+            if (InjectorCheck.IDLE.equals(stage) && injIdle != null) InjectorCheck.putIdle(o, injIdle);
+            if (InjectorCheck.SNAP.equals(stage) && injSnaps != null) InjectorCheck.putSnaps(o, injSnaps);
+            if (InjectorCheck.OFF.equals(stage) && injDecay != null && injDecay.stopped) InjectorCheck.putDecay(o, injDecay);
+            InjectorCheck.saveCheck(this, key, o);
+        } catch (org.json.JSONException e) {
+            AppLog.log("Проверка форсунок: история не записалась: " + e);
+        }
+    }
+
+    private void injShow(InjectorCheck.Sample x) {
+        if (iRpm == null) return;
+        iRpm.set(num(x.rpm, "%.0f"), Double.isNaN(x.cool) ? "" : "ОЖ " + num(x.cool, "%.0f °C"));
+        if (!Double.isNaN(x.rpm) && iRpm.spark != null) iRpm.spark.add(x.rpm);
+        iRail.set(num(x.rail, "%.0f"), Double.isNaN(x.railCmd) ? "" : "задано " + num(x.railCmd, "%.0f"));
+        if (!Double.isNaN(x.rail) && iRail.spark != null) iRail.spark.add(x.rail);
+        if (x.cylinders() > 0) iInj.set(Arrays.copyOf(x.inj, 4), !Double.isNaN(x.cool) && x.cool >= ColdStart.WARM_C);
+    }
+
+    /** Этап проверки в фоне. */
+    private void runInjStage(int s, String stage, String name, TextView status, MeterView prog) {
+        liveRunning = false;
+        final boolean fiat = DieselCheck.isFiat(carMake(), lastVin);
+        final String key = injKey();
+        if (injRunT == 0) injRunT = System.currentTimeMillis();
+        final long runT = injRunT;
+        worker.submit(() -> {
+            String msg;
+            try {
+                List<DpfMonitor.Source> src = InjectorCheck.sources(fiat, model());
+                if (injMode06 == null && InjectorCheck.IDLE.equals(stage)) {
+                    onScreen(s, () -> status.setText("Читаю самопроверки блока (режим 06)…"));
+                    List<ServiceGuide.Test> m6 = ServiceGuide.mode06(obd);
+                    AppLog.log("Проверка форсунок: самопроверок блока (режим 06) — " + m6.size());
+                    for (ServiceGuide.Test t : m6) AppLog.log("  " + t.name + ": " + (t.pass ? "пройден" : "НЕ ПРОЙДЕН") + ", " + t.detail);
+                    injMode06 = m6;
+                }
+                onScreen(s, () -> status.setText("Проверяю, какие показатели отдаёт машина…"));
+                InjectorCheck.Sample full = InjectorCheck.read(obd, src, 0, null, true);
+                AppLog.log("Проверка форсунок, этап «" + name + "»: машина отдаёт " + full.all.keySet() + "; роли " + full.roleId);
+                if (Double.isNaN(full.rpm)) {
+                    msg = "Машина не отдала обороты — этап не сделать. Заведите мотор и повторите; не выйдет — пришлите журнал.";
+                } else if (InjectorCheck.IDLE.equals(stage)) {
+                    // только показатели, занявшие роль: повтор (обороты и по стандарту, и у Fiat) не спрашиваем — иначе адаптер
+                    // каждую секунду переключается между адресами
+                    msg = injIdleLoop(s, src, new HashSet<>(full.roleId.values()), status, prog, key, runT);
+                } else if (InjectorCheck.SNAP.equals(stage)) {
+                    msg = injSnapLoop(s, src, InjectorCheck.fastIds(full), status, prog, key, runT);
+                } else {
+                    msg = injOffLoop(s, src, InjectorCheck.fastIds(full), full.rpm, status, prog, key, runT);
+                }
+            } catch (IOException e) {
+                AppLog.logError("проверка форсунок", e);
+                connected = false;
+                msg = "Связь с адаптером потеряна — этап не закончен.";
+            } catch (InterruptedException e) {
+                msg = "Этап прерван.";
+            } finally {
+                ModelData.release(obd, "Проверка форсунок");
+            }
+            final String m = msg;
+            AppLog.log("Проверка форсунок, этап «" + name + "»: " + m);
+            ui(() -> {
+                injBusy = false;
+                injStatus = m;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (screen == s) refresh();
+            });
+        });
+    }
+
+    private String injIdleLoop(int s, List<DpfMonitor.Source> src, Set<String> ids, TextView status, MeterView prog, String key, long runT)
+            throws IOException, InterruptedException {
+        Set<String> only = new HashSet<>(ids);
+        List<InjectorCheck.Sample> got = new ArrayList<>();
+        long t0 = System.currentTimeMillis(), waitEnd = t0 + 90_000, end = 0;
+        while (screen == s) {
+            long tick = System.currentTimeMillis();
+            if (end == 0 && tick > waitEnd) break;
+            if (end > 0 && tick > end) break;
+            InjectorCheck.Sample x = InjectorCheck.read(obd, src, tick - t0, only, true);
+            boolean fit = InjectorCheck.idleFits(x);
+            if (fit) {
+                if (end == 0) end = tick + InjectorCheck.IDLE_SEC * 1000L;
+                got.add(x);
+                AppLog.log("Проверка форсунок, холостой: " + InjectorCheck.line(x));
+            }
+            final long e = end;
+            final int n = got.size();
+            onScreen(s, () -> {
+                injShow(x);
+                if (fit) {
+                    long left = Math.max(0, (e - System.currentTimeMillis()) / 1000);
+                    status.setText("Замер идёт · осталось " + left + " с · замеров " + n);
+                    prog.set(1 - left / (double) InjectorCheck.IDLE_SEC, Ui.GREEN);
+                } else {
+                    status.setText("Жду холостой 500–1000 об/мин, машина стоит · сейчас " + num(x.rpm, "%.0f") + " об/мин");
+                }
+            });
+            long sl = 1000 - (System.currentTimeMillis() - tick);
+            if (sl > 0) Thread.sleep(sl);
+        }
+        if (screen != s) return "Этап остановлен: вы ушли с экрана.";
+        if (got.size() < 10) return "Этап не сделан: холостых оборотов (500–1000) не было 1,5 минуты. Нажмите ещё раз.";
+        injIdle = InjectorCheck.idle(got);
+        injSave(key, runT, InjectorCheck.IDLE);
+        return "✓ Холостой записан: замеров " + got.size() + ". Следующий — «Резкий газ».";
+    }
+
+    private String injSnapLoop(int s, List<DpfMonitor.Source> src, Set<String> ids, TextView status, MeterView prog, String key, long runT)
+            throws IOException {
+        List<InjectorCheck.Sample> got = new ArrayList<>();
+        long t0 = System.currentTimeMillis(), end = t0 + InjectorCheck.SNAP_SEC * 1000L, doneAt = 0;
+        double base = injIdle != null ? injIdle.rpm : Double.NaN;
+        List<InjectorCheck.Snap> found = new ArrayList<>();
+        while (screen == s && System.currentTimeMillis() < end) {
+            long tick = System.currentTimeMillis();
+            InjectorCheck.Sample x = InjectorCheck.read(obd, src, tick - t0, ids, true);
+            got.add(x);
+            AppLog.log("Проверка форсунок, газ: " + InjectorCheck.line(x));
+            double b = Double.isNaN(base) ? InjectorCheck.base(got) : base;
+            found = InjectorCheck.snaps(got, b);
+            if (found.size() >= 3 && doneAt == 0) doneAt = tick + 1500;
+            if (doneAt > 0 && tick > doneAt) break;
+            final int n = found.size();
+            final long left = Math.max(0, (end - tick) / 1000);
+            onScreen(s, () -> {
+                injShow(x);
+                status.setText("Нажатий найдено: " + n + " из 3 · осталось " + left + " с");
+                prog.set(Math.min(1, n / 3.0), Ui.GREEN);
+            });
+        }
+        if (screen != s) return "Этап остановлен: вы ушли с экрана.";
+        injSnapL = got;
+        injSnaps = found;
+        injSave(key, runT, InjectorCheck.SNAP);
+        return found.isEmpty() ? "Нажатий газа не нашлось — повторите: 3 раза резко в пол и отпустить."
+                : "✓ Резкий газ записан: нажатий " + found.size() + ". Следующий — «Выключение».";
+    }
+
+    private String injOffLoop(int s, List<DpfMonitor.Source> src, Set<String> ids, double rpmNow, TextView status, MeterView prog, String key, long runT)
+            throws IOException {
+        if (rpmNow < InjectorCheck.RUNNING_RPM) return "Мотор не заведён. Заведите, дайте поработать на холостом и нажмите «Начать этап» ещё раз.";
+        List<InjectorCheck.Sample> got = new ArrayList<>();
+        long t0 = System.currentTimeMillis(), waitEnd = t0 + InjectorCheck.OFF_WAIT_SEC * 1000L, stopAt = 0;
+        int empty = 0;
+        while (screen == s) {
+            long tick = System.currentTimeMillis();
+            if (stopAt == 0 && tick > waitEnd) break;
+            if (stopAt > 0 && tick > stopAt + InjectorCheck.OFF_SEC * 1000L) break;
+            InjectorCheck.Sample x = InjectorCheck.read(obd, src, tick - t0, ids, true);
+            got.add(x);
+            AppLog.log("Проверка форсунок, выключение: " + InjectorCheck.line(x));
+            if (x.empty()) {
+                if (stopAt > 0 && ++empty >= 3) break;   // блок замолчал
+            } else {
+                empty = 0;
+            }
+            if (stopAt == 0 && InjectorCheck.decay(got).stopped) stopAt = tick;
+            final long st = stopAt;
+            onScreen(s, () -> {
+                injShow(x);
+                if (st == 0) {
+                    status.setText("Выключите зажигание ключом · сейчас " + num(x.rpm, "%.0f") + " об/мин");
+                } else {
+                    long left = Math.max(0, InjectorCheck.OFF_SEC - (System.currentTimeMillis() - st) / 1000);
+                    status.setText("Мотор остановлен — пишу давление · осталось " + left + " с");
+                    prog.set(1 - left / (double) InjectorCheck.OFF_SEC, Ui.GREEN);
+                }
+            });
+        }
+        if (screen != s) return "Этап остановлен: вы ушли с экрана.";
+        injOffL = got;
+        injDecay = InjectorCheck.decay(got);
+        injSave(key, runT, InjectorCheck.OFF);
+        if (!injDecay.stopped) return "Мотор не выключили за минуту — повторите этап.";
+        return "✓ Выключение записано: блок отвечал " + num(injDecay.answeredSec, "%.0f") + " с. Можно заводить.";
+    }
+
     /** 3.13.1 (владелец: «такого рода тесты — отдельная кнопка „Тесты“, всё по смыслу»): все проверки с замерами в одном месте. */
     private void testsScreen() {
         LinearLayout c = page("Тесты", null, null);
@@ -4292,6 +4861,8 @@ public class MainActivity extends Activity {
         c.addView(ui.pair(
                 ui.tile("💨", "Замеры дизеля", "Холостой, 2500 об/мин, разгон: топливо, турбина, EGR, сажевый фильтр", Ui.ORANGE, () -> { if (needConnection()) go(this::dieselPhasesScreen); }),
                 ui.tile("🏁", "Разгон и расход", "Таймер 0–60 и 0–100 км/ч, расход топлива сейчас", Ui.CYAN, () -> { if (needConnection()) go(this::perfScreen); })));
+        c.addView(ui.tile("💉", "Проверка форсунок", "Поправки по цилиндрам, рампа при резком газе и после выключения, сравнение холодных запусков",
+                Ui.PINK, () -> { if (needConnection()) go(this::injectorScreen); }));
         c.addView(ui.label("Сажевый фильтр"));
         c.addView(ui.tile("🔥", "Фильтр и регенерация", dpfRunning ? "● Идёт слежение за выжигом" : "Идёт ли выжиг, сажа, км после прошлого — слежение с уведомлением",
                 Ui.RED, () -> { if (needConnection()) go(this::dpfScreen); }));
@@ -4417,6 +4988,8 @@ public class MainActivity extends Activity {
                     .span(sec).format("%+.1f").band(-InjectorView.NORM, InjectorView.NORM, Ui.GREEN), inj,
                     "● голубой — цил. 1 · ● розовый — цил. 2 · ● жёлтый — цил. 3 · ● зелёный — цил. 4 · зелёная полоса — норма ±2 на прогретом", "%+.1f"));
         }
+        if (!coldRunning) injColdCard(c, screen);
+        c.addView(ui.button("💉  Проверка форсунок на прогретом", Ui.PRIMARY, false, () -> go(this::injectorScreen)), ui.matchTop(12));
         TextView src = ui.text("Показатели — заводские Fiat Marelli (OBDb FIAT-Panda, CC BY-SA 4.0; тот же 1.3 MultiJet). 90 °C — нижняя граница "
                 + "рабочей температуры охлаждающей (уже используется в приложении). Поправки форсунок оцениваются только на прогретом: норма "
                 + "от −2 до +2 мг/такт на прогретом холостом (сервисная таблица Fiat, по fiatforum). На холодном — только сравнение цилиндров.", 11.5f, Ui.TEXT2, false);
@@ -4505,6 +5078,12 @@ public class MainActivity extends Activity {
             }
             AppLog.log("Холодный запуск: конец — " + why + " Замеров " + copy.size());
             if (!copy.isEmpty()) AppLog.log(ColdStart.report(copy));
+            // 3.18.0: итог запуска — в сравнение холодных запусков (на телефоне, по машине)
+            InjectorCheck.ColdRun cr = InjectorCheck.coldRun(t0, copy);
+            if (cr != null) {
+                InjectorCheck.addColdRuns(this, injKey(), java.util.Collections.singletonList(cr));
+                injCold = null;
+            }
             final String w = why;
             ui(() -> {
                 coldNote = w;
