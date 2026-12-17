@@ -4736,6 +4736,11 @@ public class MainActivity extends Activity {
             ui(() -> {
                 injBusy = false;
                 injStatus = m;
+                // 3.19.1 (владелец: «не понял последовательность»): этап прошёл — экран сам переходит к следующему, как «Замеры дизеля»
+                if (m.startsWith("✓")) {
+                    if (InjectorCheck.IDLE.equals(stage)) injSel = 1;
+                    else if (InjectorCheck.SNAP.equals(stage)) injSel = 2;
+                }
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (screen == s) refresh();
             });
