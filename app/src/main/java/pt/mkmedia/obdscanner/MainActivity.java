@@ -4577,14 +4577,24 @@ public class MainActivity extends Activity {
         // ---- плитки ----
         dpfTin = ui.metric("ВХОД ФИЛЬТРА", "°C", Ui.RED, true);
         dpfTout = ui.metric("ВЫХОД ФИЛЬТРА", "°C", Ui.ORANGE, false);
-        c.addView(ui.pair(dpfTin.view, dpfTout.view), ui.matchTop(12));
         dpfSoot = ui.metric("САЖА", last != null && !Double.isNaN(last.sootG) ? "г" : "%", Ui.YELLOW, true);
         dpfDp = ui.metric("ПЕРЕПАД ДАВЛЕНИЯ", "кПа", Ui.PURPLE, false);
-        c.addView(ui.pair(dpfSoot.view, dpfDp.view));
         dpfKm = ui.metric("ПОСЛЕ ВЫЖИГА", "км", Ui.CYAN, false);
         dpfOil = ui.metric(last != null && Double.isNaN(last.oil) && !Double.isNaN(last.ash) ? "ЗОЛА В ФИЛЬТРЕ" : "ИЗНОС МАСЛА",
                 last != null && Double.isNaN(last.oil) && !Double.isNaN(last.ash) ? "" : "%", Ui.GREEN, false);
-        c.addView(ui.pair(dpfKm.view, dpfOil.view));
+        // 3.17.3 (снимок из сборки: у машины без этих показателей — пустые плитки «—»): показываются только те, что машина отдаёт
+        List<View> dTiles = new ArrayList<>();
+        if (last == null || !Double.isNaN(last.hotT())) dTiles.add(dpfTin.view);
+        if (last == null || !Double.isNaN(last.tOut)) dTiles.add(dpfTout.view);
+        if (last == null || !Double.isNaN(last.soot) || !Double.isNaN(last.sootG)) dTiles.add(dpfSoot.view);
+        if (last == null || !Double.isNaN(last.dp)) dTiles.add(dpfDp.view);
+        if (last == null || !Double.isNaN(last.kmSince)) dTiles.add(dpfKm.view);
+        if (last == null || !Double.isNaN(last.oil) || !Double.isNaN(last.ash)) dTiles.add(dpfOil.view);
+        for (int i = 0; i < dTiles.size(); i += 2) {
+            LinearLayout row = ui.pair(dTiles.get(i), i + 1 < dTiles.size() ? dTiles.get(i + 1) : null);
+            if (i == 0) ((LinearLayout.LayoutParams) row.getLayoutParams()).topMargin = ui.dp(12);
+            c.addView(row);
+        }
         for (DpfMonitor.Sample x : have) {
             if (!Double.isNaN(x.hotT())) dpfTin.spark.add(x.hotT());
             double so = !Double.isNaN(x.sootG) ? x.sootG : x.soot;
